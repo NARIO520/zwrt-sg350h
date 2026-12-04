@@ -16,11 +16,14 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 
 ## 触发方式
 
-- **Actions → Build ZWRT SG350H → Run workflow**（推荐，可填 `tag` 自动发布到 Releases）
-- 推送到 `main`（改 README 不触发）
-- 不填 `tag` 时产物只作为 Actions artifact 保留 30 天
+- **Actions → Build ZWRT SG350H → Run workflow**
+- 编译成功后**自动发布到 Releases**（tag 形如 `zwrt-SG350H-20261204-1a2b3c4`），同名 tag 重复构建会覆盖资产
+- `tag` 输入可选：留空自动生成，填了则用你的 tag
+- 修改 `.md` 或工作流文件本身不会触发构建
 
 ## 产物
+
+同时出现在 **Releases** 和 Actions artifact（保留 30 天）里：
 
 - `*squashfs-sysupgrade.bin` — 网页升级（保留配置刷写）
 - `*initramfs.itb` — 内存引导（TTL / TFTP 救砖用）

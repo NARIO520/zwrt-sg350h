@@ -7,14 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "发布 tag（留空则只上传 artifact）"
+        description: "自定义发布 tag（留空则自动生成 zwrt-SG350H-<日期>-<sha>）"
         required: false
         default: ""
   push:
     branches: [main]
     paths-ignore:
-      - "README.md"
       - "**.md"
+      - ".github/**"
 
 permissions:
   contents: write
@@ -147,18 +147,47 @@ jobs:
           retention-days: 7
 
       - name: Publish release
-        if: success() && inputs.tag != ''
+        if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag }}
+          CUSTOM_TAG: ${{ inputs.tag }}
         run: |
-          NOTES="上游 ${{ env.UPSTREAM }}@${UPSTREAM_SHA}
-          机型 ${DEVICE_LABEL} (${DEVICE})，纯上游编译，未做任何源码修改。"
+          TAG="$CUSTOM_TAG"
+          if [ -z "$TAG" ]; then
+            TAG="zwrt-${DEVICE_LABEL}-$(date -u +%Y%m%d)-${UPSTREAM_SHA}"
+          fi
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+          ASSETS=$(cd out && ls -1 | sed 's/^/- `/; s/$/`/')
+          NOTES=$(cat <<EOF
+          **${DEVICE_LABEL}** 固件，纯上游编译（未对源码做任何修改）。
+
+          | 项目 | 内容 |
+          |---|---|
+          | 上游 | [\`${UPSTREAM}\`](https://github.com/${UPSTREAM}) \`${UPSTREAM_SHA}\` |
+          | 设备 | \`${DEVICE}\` |
+          | 构建 | [run #${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) |
+
+          ### 产物
+
+          ${ASSETS}
+
+          \`*sysupgrade.bin\` 用于网页升级，\`*initramfs.itb\` 用于 TTL/TFTP 内存引导救砖。
+          刷机前请阅读上游 [docs/README.md](https://github.com/${UPSTREAM}/blob/${UPSTREAM_REF}/docs/README.md) 的分区红线。
+          EOF
+          )
+
           if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG 已存在，覆盖资产"
             gh release upload "$TAG" out/* --clobber
           else
-            gh release create "$TAG" out/* --title "ZWRT ${DEVICE_LABEL} ${TAG}" --notes "$NOTES"
+            gh release create "$TAG" out/* \
+              --title "ZWRT ${DEVICE_LABEL} ${TAG}" \
+              --notes "$NOTES" \
+              --target main \
+              --latest
           fi
+          echo "https://github.com/${{ github.repository }}/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Summary
         if: always()
@@ -170,4 +199,5 @@ jobs:
             echo "- 设备: \`${DEVICE}\`"
             echo "- 结果: ${{ job.status }}"
             echo "- 产物数: ${IMAGE_COUNT:-0}"
+            echo "- Release: ${RELEASE_TAG:-（未发布）}"
           } >> "$GITHUB_STEP_SUMMARY"
