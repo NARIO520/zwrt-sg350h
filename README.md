@@ -41,3 +41,8 @@ TTL 刷机教程与分区说明见上游 [`docs/README.md`](https://github.com/f
 - 免费 runner（2 核 / 14 GB 可用）单次编译约 1–1.5 小时，`timeout-minutes: 355`。
 - `dl/` 目录做了 actions/cache，第二次起编译明显变快。
 - 本仓库不保存任何账号密码，属于纯公开构建配置。
+
+## 补发 Release
+
+若某次构建成功但发布步骤失败/被跳过，用 `Backfill release from artifact` 工作流：
+填入该次 run 的 **run id**（不是 run number）和 tag，runner 会把那次 artifact 直接发成 Release。
