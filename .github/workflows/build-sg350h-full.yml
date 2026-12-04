@@ -113,18 +113,24 @@ jobs:
       - name: Configure ${{ env.DEVICE_LABEL }} + plugins
         working-directory: ZWRT
         run: |
+          # 上游树本身有约 170 条 Kconfig 递归依赖（v1 只选 target 也存在，rc=0 不算失败），
+          # 解析顺序偶尔会丢掉 prompt 被隐藏的符号，所以带一次重试。
           cat > .config <<EOF
           CONFIG_TARGET_zte=y
           CONFIG_TARGET_zte_zx279133=y
           CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
 
-          # eBPF 工具链：复用宿主机 LLVM，避免源码编译 LLVM
+          # DEVEL 用来让 BPF_TOOLCHAIN 这个 choice 的 prompt 显形，否则会被强制回默认
+          # 的「源码编译 LLVM」（USE_LLVM_BUILD），多花一小时且吃磁盘
+          CONFIG_DEVEL=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
 
-          # 内核 BTF：dae 的 eBPF 程序依赖
+          # dae 的 eBPF 程序需要内核 BTF；DEBUG_INFO_REDUCED 必须关掉，否则 BTF 生不出来
           CONFIG_KERNEL_DEBUG_INFO=y
+          # CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
+          # CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES is not set
           CONFIG_KERNEL_BPF_EVENTS=y
 
           # 五个插件
@@ -136,38 +142,61 @@ jobs:
           CONFIG_PACKAGE_dae=y
           CONFIG_PACKAGE_mcfast=y
           EOF
-          make defconfig 2>&1 | tee defconfig.log
-          echo "--- defconfig 警告"
-          grep -i "warning" defconfig.log || echo "(无)"
 
-          echo "--- 目标与工具链"
-          grep -E '^CONFIG_(TARGET_zte|TARGET_zte_zx279133|BPF_TOOLCHAIN|USE_LLVM|KERNEL_DEBUG_INFO|KERNEL_BPF_EVENTS)' .config | sort
-
-          FAIL=0
-          for sym in \
-            CONFIG_PACKAGE_luci-app-zte-iptv \
-            CONFIG_PACKAGE_zte-iptv-omcproxy \
-            CONFIG_PACKAGE_zte-iptv-msd \
-            CONFIG_PACKAGE_luci-app-prism \
-            CONFIG_PACKAGE_luci-app-flowproxy \
-            CONFIG_PACKAGE_dae \
-            CONFIG_PACKAGE_mcfast \
-            CONFIG_BPF_TOOLCHAIN_HOST \
-            CONFIG_KERNEL_DEBUG_INFO_BTF
-          do
-            if grep -qx "${sym}=y" .config; then
-              echo "OK   ${sym}"
-            else
-              echo "::error::${sym} 未生效（依赖缺失或被隐藏）"
+          check() {
+            echo "--- 关键符号"
+            grep -E '^CONFIG_(TARGET_zte|DEVEL|BPF_TOOLCHAIN|HAS_BPF|NEED_BPF|USE_LLVM|KERNEL_DEBUG_INFO|KERNEL_BPF_EVENTS)' .config | sort
+            echo "--- 逐个校验"
+            FAIL=0
+            for sym in \
+              CONFIG_PACKAGE_luci-app-zte-iptv \
+              CONFIG_PACKAGE_zte-iptv-omcproxy \
+              CONFIG_PACKAGE_zte-iptv-msd \
+              CONFIG_PACKAGE_luci-app-prism \
+              CONFIG_PACKAGE_luci-app-flowproxy \
+              CONFIG_PACKAGE_dae \
+              CONFIG_PACKAGE_mcfast \
+              CONFIG_BPF_TOOLCHAIN_HOST \
+              CONFIG_KERNEL_DEBUG_INFO_BTF
+            do
+              if grep -qx "${sym}=y" .config; then
+                echo "OK   ${sym}"
+              else
+                echo "MISS ${sym}"
+                FAIL=1
+              fi
+            done
+            if grep -qx 'CONFIG_USE_LLVM_BUILD=y' .config; then
+              echo "BAD  回退到源码编译 LLVM（CONFIG_USE_LLVM_BUILD=y）"
               FAIL=1
             fi
-          done
+            return $FAIL
+          }
 
-          if grep -qx 'CONFIG_USE_LLVM_BUILD=y' .config; then
-            echo "::error::回退到了源码编译 LLVM（CONFIG_USE_LLVM_BUILD=y），会多花一小时且吃磁盘；请检查 CONFIG_BPF_TOOLCHAIN_HOST"
-            FAIL=1
+          make defconfig 2>&1 | tee defconfig.log
+          echo "--- defconfig WARNING"
+          grep -i '^warning' defconfig.log || echo "(无)"
+
+          if ! check; then
+            echo "==> 第一轮有符号被 Kconfig 丢弃，追加后重跑一次 defconfig"
+            cat >> .config <<EOF
+          CONFIG_PACKAGE_luci-app-zte-iptv=y
+          CONFIG_PACKAGE_zte-iptv-omcproxy=y
+          CONFIG_PACKAGE_zte-iptv-msd=y
+          CONFIG_PACKAGE_luci-app-prism=y
+          CONFIG_PACKAGE_luci-app-flowproxy=y
+          CONFIG_PACKAGE_dae=y
+          CONFIG_PACKAGE_mcfast=y
+          CONFIG_BPF_TOOLCHAIN_HOST=y
+          CONFIG_KERNEL_DEBUG_INFO_BTF=y
+          EOF
+            make defconfig 2>&1 | tee -a defconfig.log
+            if ! check; then
+              echo "::error::关键符号第二轮仍未生效，停止构建（见 defconfig.log）"
+              exit 1
+            fi
           fi
-          test "$FAIL" -eq 0
+          echo "✓ 全部关键符号就绪"
 
       - name: Download sources
         working-directory: ZWRT
