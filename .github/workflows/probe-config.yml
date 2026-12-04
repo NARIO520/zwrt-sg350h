@@ -1,6 +1,6 @@
 name: Probe config variants
 
-# 临时诊断用：只跑 make defconfig，不编译。定位 dae 无法启用、BPF_TOOLCHAIN_HOST 不生效的原因。
+# 临时诊断：dump tmp/.config-package.in 里 dae 的条目，并验证关掉 DEBUG_INFO_REDUCED 后能否开 BTF。
 
 on:
   workflow_dispatch:
@@ -17,11 +17,11 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang llvm lld \
-            flex bison g++ gawk gcc-multilib g++-multilib gettext git \
-            libncurses-dev libssl-dev python3-distutils python3-setuptools \
-            rsync unzip zlib1g-dev file wget curl ca-certificates subversion \
-            libelf-dev swig time patch libzstd-dev cpio device-tree-compiler
+          sudo apt-get install -y build-essential clang llvm lld flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+            python3-distutils python3-setuptools rsync unzip zlib1g-dev file wget \
+            curl ca-certificates subversion libelf-dev swig time patch libzstd-dev \
+            cpio device-tree-compiler
 
       - name: Clone and install feeds
         run: |
@@ -30,19 +30,39 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Probe dae / BPF toolchain
+      - name: Probe
         working-directory: ZWRT
         run: |
-          mkdir -p variants
+          echo "########## 1. 生成 Kconfig 索引"
+          set +e
+          make prepare-tmpinfo 2>&1 | tail -5
+          set -e
+          ls -l tmp/ | head
 
-          # v6: DEVEL 打开 + 显式指定宿主 LLVM
-          cat > variants/v6 <<'EOF'
+          echo ""
+          echo "########## 2. dae 在 Kconfig 索引里的所有出现"
+          grep -n 'PACKAGE_dae' tmp/.config-package.in | head -20 || echo "(完全没有 PACKAGE_dae)"
+          echo "--- dae 相关行（含 dae- 前缀）"
+          grep -n 'dae' tmp/.config-package.in | head -30 || echo "(完全没有 dae)"
+
+          echo ""
+          echo "########## 3. dae 条目正文"
+          awk '/^config PACKAGE_dae/{f=1} f{print} f&&/^$/{exit}' tmp/.config-package.in || true
+
+          echo ""
+          echo "########## 4. mcfast 条目正文（对照）"
+          awk '/^config PACKAGE_mcfast/{f=1} f{print} f&&/^$/{exit}' tmp/.config-package.in || true
+
+          echo ""
+          echo "########## 5. 用关掉 REDUCED 的配置再跑 defconfig"
+          cat > .config <<EOF
           CONFIG_TARGET_zte=y
           CONFIG_TARGET_zte_zx279133=y
           CONFIG_TARGET_zte_zx279133_DEVICE_star_sg350h=y
           CONFIG_DEVEL=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
           CONFIG_KERNEL_DEBUG_INFO=y
+          # CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_zte-iptv-omcproxy=y
@@ -52,37 +72,19 @@ jobs:
           CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_dae=y
           EOF
-
-          rm -rf tmp .config
-          sed 's/^ *//' variants/v6 > .config
           set +e
-          make defconfig > defconfig-v6.log 2>&1
+          make defconfig > defconfig.log 2>&1
           echo "rc=$?"
           set -e
 
-          echo ""
-          echo "########## 相关符号取值"
-          grep -E '^CONFIG_(DEVEL|BPF_TOOLCHAIN|HAS_BPF|NEED_BPF|USE_LLVM|KERNEL_DEBUG_INFO|KERNEL_BPF_EVENTS)' .config | sort
-          grep -E '^# CONFIG_(BPF_TOOLCHAIN|USE_LLVM)' .config | sort
-
-          echo ""
-          echo "########## 包符号"
-          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy dae mcfast; do
-            printf '  %-24s %s\n' "$p" "$(grep -E "^(CONFIG_PACKAGE_${p}=|# CONFIG_PACKAGE_${p} )" .config | head -1)"
+          echo "--- KERNEL_DEBUG / BTF"
+          grep -E '^CONFIG_KERNEL_DEBUG_INFO|^# CONFIG_KERNEL_DEBUG_INFO' .config | sort
+          echo "--- 工具链"
+          grep -E '^CONFIG_(USE_LLVM|BPF_TOOLCHAIN)' .config | sort
+          echo "--- 包"
+          for p in dae mcfast luci-app-zte-iptv luci-app-prism luci-app-flowproxy; do
+            printf '  %-22s %s\n' "$p" "$(grep -E "CONFIG_PACKAGE_${p}(=| is not set)" .config | head -1)"
           done
-
           echo ""
-          echo "########## tmp/.config-package.in 中 PACKAGE_dae 的完整条目"
-          awk '/^config PACKAGE_dae$/{f=1} f&&/^config /&&!/^config PACKAGE_dae$/{exit} f' tmp/.config-package.in
-
-          echo ""
-          echo "########## tmp/.config-package.in 中 PACKAGE_mcfast 的完整条目（对照）"
-          awk '/^config PACKAGE_mcfast$/{f=1} f&&/^config /&&!/^config PACKAGE_mcfast$/{exit} f' tmp/.config-package.in
-
-          echo ""
-          echo "########## defconfig 日志里提到 dae 的行"
-          grep -in 'dae' defconfig-v6.log | head -30 || echo "(无)"
-
-          echo ""
-          echo "########## defconfig 日志里的 WARNING"
-          grep -i 'warning' defconfig-v6.log | sort -u | head -40 || echo "(无)"
+          echo "########## 6. defconfig 后 tmp 里还有 PACKAGE_dae 吗"
+          grep -c 'config PACKAGE_dae$' tmp/.config-package.in || echo 0
