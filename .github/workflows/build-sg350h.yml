@@ -151,6 +151,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CUSTOM_TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
         run: |
           TAG="$CUSTOM_TAG"
           if [ -z "$TAG" ]; then
@@ -177,11 +178,11 @@ jobs:
           EOF
           )
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             echo "release $TAG 已存在，覆盖资产"
-            gh release upload "$TAG" out/* --clobber
+            gh release upload "$TAG" out/* --repo "$REPO" --clobber
           else
-            gh release create "$TAG" out/* \
+            gh release create "$TAG" out/* --repo "$REPO" \
               --title "ZWRT ${DEVICE_LABEL} ${TAG}" \
               --notes "$NOTES" \
               --target main \

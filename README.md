@@ -14,10 +14,30 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 | 网口 | 10G XG-PON / 10G-EPON 光口 + 1× 2.5G + 3× 1G + USB |
 | 架构 | `aarch64_cortex-a53` |
 
+## 两个构建版本
+
+| 工作流 | 内容 | Release tag |
+|---|---|---|
+| `Build ZWRT SG350H` | 上游默认配置 | `zwrt-SG350H-<日期>-<sha>` |
+| `Build ZWRT SG350H full (5 plugins)` | 额外编入 5 个插件 | `zwrt-SG350H-full-<日期>-<sha>` |
+
+两套 tag / artifact 名互不覆盖，可按需选刷。
+
+**full 版额外编入的 5 个插件**（都是上游树内置包，无 feed、无源码改动）：
+
+- `luci-app-zte-iptv` + `zte-iptv-omcproxy` + `zte-iptv-msd` — ZTE IPTV（二层桥 / 组播代理 / MSD Hub）
+- `luci-app-prism` — 轻量透明代理 + NPU TUN 直通
+- `luci-app-flowproxy` — 流量分流
+- `dae` — eBPF 透明代理
+- `mcfast` — 组播入口 eBPF 快转
+
+full 版为支持 eBPF 额外启用宿主 LLVM 工具链与内核 `CONFIG_DEBUG_INFO_BTF`；
+编译后会校验 manifest 中 7 个包（含 2 个 iptv 子包）全部进镜像、内核 BTF 已落地，缺一即失败。
+
 ## 触发方式
 
-- **Actions → Build ZWRT SG350H → Run workflow**
-- 编译成功后**自动发布到 Releases**（tag 形如 `zwrt-SG350H-20261204-1a2b3c4`），同名 tag 重复构建会覆盖资产
+- **Actions → 选对应工作流 → Run workflow**
+- 编译成功后**自动发布到 Releases**（tag 见上表），同名 tag 重复构建会覆盖资产
 - `tag` 输入可选：留空自动生成，填了则用你的 tag
 - 修改 `.md` 或工作流文件本身不会触发构建
 
