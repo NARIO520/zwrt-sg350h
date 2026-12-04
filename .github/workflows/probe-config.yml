@@ -1,7 +1,6 @@
 name: Probe config variants
 
-# 临时诊断用：在同一个 runner 里跑多个 .config 变体，只看 make defconfig 的结果，
-# 不编译。用于定位是哪个开关导致 Kconfig 递归依赖报错。
+# 临时诊断用：只跑 make defconfig，不编译。定位 dae 无法启用、BPF_TOOLCHAIN_HOST 不生效的原因。
 
 on:
   workflow_dispatch:
@@ -31,88 +30,59 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Run variants
+      - name: Probe dae / BPF toolchain
         working-directory: ZWRT
         run: |
           mkdir -p variants
 
-          cat > variants/v1-plain <<'EOF'
+          # v6: DEVEL 打开 + 显式指定宿主 LLVM
+          cat > variants/v6 <<'EOF'
           CONFIG_TARGET_zte=y
           CONFIG_TARGET_zte_zx279133=y
           CONFIG_TARGET_zte_zx279133_DEVICE_star_sg350h=y
-          EOF
-
-          cat > variants/v2-pkgs <<'EOF'
-          CONFIG_TARGET_zte=y
-          CONFIG_TARGET_zte_zx279133=y
-          CONFIG_TARGET_zte_zx279133_DEVICE_star_sg350h=y
-          CONFIG_PACKAGE_luci-app-zte-iptv=y
-          CONFIG_PACKAGE_zte-iptv-omcproxy=y
-          CONFIG_PACKAGE_zte-iptv-msd=y
-          CONFIG_PACKAGE_luci-app-prism=y
-          CONFIG_PACKAGE_luci-app-flowproxy=y
-          CONFIG_PACKAGE_dae=y
-          CONFIG_PACKAGE_mcfast=y
-          EOF
-
-          cat > variants/v3-pkgs-bpfhost <<'EOF'
-          CONFIG_TARGET_zte=y
-          CONFIG_TARGET_zte_zx279133=y
-          CONFIG_TARGET_zte_zx279133_DEVICE_star_sg350h=y
-          CONFIG_BPF_TOOLCHAIN_HOST=y
-          CONFIG_PACKAGE_luci-app-zte-iptv=y
-          CONFIG_PACKAGE_zte-iptv-omcproxy=y
-          CONFIG_PACKAGE_zte-iptv-msd=y
-          CONFIG_PACKAGE_luci-app-prism=y
-          CONFIG_PACKAGE_luci-app-flowproxy=y
-          CONFIG_PACKAGE_dae=y
-          CONFIG_PACKAGE_mcfast=y
-          EOF
-
-          cat > variants/v4-btf-only <<'EOF'
-          CONFIG_TARGET_zte=y
-          CONFIG_TARGET_zte_zx279133=y
-          CONFIG_TARGET_zte_zx279133_DEVICE_star_sg350h=y
-          CONFIG_KERNEL_DEBUG_INFO=y
-          CONFIG_KERNEL_DEBUG_INFO_BTF=y
-          EOF
-
-          cat > variants/v5-full <<'EOF'
-          CONFIG_TARGET_zte=y
-          CONFIG_TARGET_zte_zx279133=y
-          CONFIG_TARGET_zte_zx279133_DEVICE_star_sg350h=y
+          CONFIG_DEVEL=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
           CONFIG_KERNEL_DEBUG_INFO=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
-          CONFIG_KERNEL_BPF_EVENTS=y
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_zte-iptv-omcproxy=y
           CONFIG_PACKAGE_zte-iptv-msd=y
           CONFIG_PACKAGE_luci-app-prism=y
           CONFIG_PACKAGE_luci-app-flowproxy=y
-          CONFIG_PACKAGE_dae=y
           CONFIG_PACKAGE_mcfast=y
+          CONFIG_PACKAGE_dae=y
           EOF
 
-          SYMS="CONFIG_PACKAGE_luci-app-zte-iptv CONFIG_PACKAGE_zte-iptv-omcproxy CONFIG_PACKAGE_zte-iptv-msd CONFIG_PACKAGE_luci-app-prism CONFIG_PACKAGE_luci-app-flowproxy CONFIG_PACKAGE_dae CONFIG_PACKAGE_mcfast CONFIG_BPF_TOOLCHAIN_HOST CONFIG_KERNEL_DEBUG_INFO CONFIG_KERNEL_DEBUG_INFO_BTF CONFIG_USE_LLVM_HOST CONFIG_USE_LLVM_BUILD CONFIG_NEED_BPF_TOOLCHAIN"
+          rm -rf tmp .config
+          sed 's/^ *//' variants/v6 > .config
+          set +e
+          make defconfig > defconfig-v6.log 2>&1
+          echo "rc=$?"
+          set -e
 
-          for v in v1-plain v2-pkgs v3-pkgs-bpfhost v4-btf-only v5-full; do
-            echo ""
-            echo "########################### $v"
-            rm -rf tmp .config
-            sed 's/^ *//' "variants/$v" > .config
-            set +e
-            make defconfig > "defconfig-$v.log" 2>&1
-            rc=$?
-            set -e
-            rec=$(grep -c 'recursive dependency' "defconfig-$v.log" || true)
-            warn=$(grep -c '^WARNING' "defconfig-$v.log" || true)
-            echo "rc=$rc  recursive_dependency=$rec  warnings=$warn"
-            for s in $SYMS; do
-              if grep -qx "${s}=y" .config; then echo "  y   ${s}"; fi
-            done
-            if [ "$rec" != "0" ]; then
-              echo "  --- 前 5 条递归依赖:"
-              grep -A2 'recursive dependency' "defconfig-$v.log" | head -15
-            fi
+          echo ""
+          echo "########## 相关符号取值"
+          grep -E '^CONFIG_(DEVEL|BPF_TOOLCHAIN|HAS_BPF|NEED_BPF|USE_LLVM|KERNEL_DEBUG_INFO|KERNEL_BPF_EVENTS)' .config | sort
+          grep -E '^# CONFIG_(BPF_TOOLCHAIN|USE_LLVM)' .config | sort
+
+          echo ""
+          echo "########## 包符号"
+          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy dae mcfast; do
+            printf '  %-24s %s\n' "$p" "$(grep -E "^(CONFIG_PACKAGE_${p}=|# CONFIG_PACKAGE_${p} )" .config | head -1)"
           done
+
+          echo ""
+          echo "########## tmp/.config-package.in 中 PACKAGE_dae 的完整条目"
+          awk '/^config PACKAGE_dae$/{f=1} f&&/^config /&&!/^config PACKAGE_dae$/{exit} f' tmp/.config-package.in
+
+          echo ""
+          echo "########## tmp/.config-package.in 中 PACKAGE_mcfast 的完整条目（对照）"
+          awk '/^config PACKAGE_mcfast$/{f=1} f&&/^config /&&!/^config PACKAGE_mcfast$/{exit} f' tmp/.config-package.in
+
+          echo ""
+          echo "########## defconfig 日志里提到 dae 的行"
+          grep -in 'dae' defconfig-v6.log | head -30 || echo "(无)"
+
+          echo ""
+          echo "########## defconfig 日志里的 WARNING"
+          grep -i 'warning' defconfig-v6.log | sort -u | head -40 || echo "(无)"
