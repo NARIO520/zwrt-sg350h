@@ -1,0 +1,72 @@
+name: Backfill release from artifact
+
+# 兜底工具：把某次已完成 run 的固件 artifact 直接发成 Release。
+# 适用场景：构建成功但发布步骤被跳过/失败（比如本次 run 用的是旧版工作流）。
+# runner 侧下载，不经过本地带宽。
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "已完成构建的 run id（不是 run number）"
+        required: true
+      tag:
+        description: "Release tag"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      TAG: ${{ inputs.tag }}
+
+    steps:
+      - name: Download artifacts of run
+        run: |
+          mkdir -p out
+          gh run download "$RUN_ID" --repo "$REPO" --dir raw
+          find raw -type f -print
+          find raw -type f -exec cp -v {} out/ \;
+          ls -lh out
+          test -n "$(ls -A out)" || { echo "::error::没有取到产物"; exit 1; }
+
+      - name: Show firmware info
+        run: |
+          for f in out/*; do
+            echo "== $(basename "$f")  $(du -h "$f" | cut -f1)"
+          done
+          if ls out/*.bin >/dev/null 2>&1; then
+            echo "sysupgrade: $(basename "$(ls out/*sysupgrade*.bin | head -1)")"
+          fi
+
+      - name: Create or update release
+        run: |
+          ASSETS=$(cd out && ls -1 | sed 's/^/- `/; s/$/`/')
+          NOTES=$(cat <<EOF
+          固件来自 [run #${RUN_ID}](https://github.com/${REPO}/actions/runs/${RUN_ID})，
+          纯上游 \`fxfall/ZWRT\` 编译，未对源码做任何修改。
+
+          ### 产物
+
+          ${ASSETS}
+
+          \`*sysupgrade.bin\` 用于网页升级，\`*initramfs.itb\` 用于 TTL/TFTP 内存引导救砖。
+          刷机前请阅读上游 [docs/README.md](https://github.com/fxfall/ZWRT/blob/master/docs/README.md) 的分区红线。
+          EOF
+          )
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --repo "$REPO" --clobber
+          else
+            gh release create "$TAG" out/* --repo "$REPO" \
+              --title "ZWRT ${TAG}" --notes "$NOTES" --target main --latest
+          fi
+          echo "https://github.com/${REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
