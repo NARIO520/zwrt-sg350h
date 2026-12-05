@@ -95,6 +95,18 @@ jobs:
           fi
           echo "✓ 工作树干净，未对上游源码做任何修改"
 
+      - name: Fix broken luci feed pin
+        working-directory: ZWRT
+        run: |
+          # 上游 feeds.conf.default 里 pin 的 fxfall/luci@960e733f 已被远端
+          # force-push 抹掉（feeds update 报 upload-pack: not our ref），
+          # 这里把 pin 动态改写为 fxfall/luci 当前 master HEAD。
+          # 仅调整构建配置（feeds 版本指向），不动任何源码。
+          LUCI_SHA=$(git ls-remote https://github.com/fxfall/luci.git refs/heads/master | cut -f1)
+          test -n "$LUCI_SHA" || { echo "::error::无法解析 fxfall/luci master"; exit 1; }
+          sed -i "s|fxfall/luci.git^[0-9a-f]\{40\}|fxfall/luci.git^${LUCI_SHA}|" feeds.conf.default
+          grep "src-git luci" feeds.conf.default
+
       - name: Update and install feeds
         working-directory: ZWRT
         run: |
@@ -304,6 +316,7 @@ jobs:
 
           \`*sysupgrade.bin\` 用于网页升级，\`*initramfs.itb\` 用于 TTL/TFTP 内存引导救砖。
           刷机前请阅读上游 [docs/README.md](https://github.com/${UPSTREAM}/blob/${UPSTREAM_REF}/docs/README.md) 的分区红线。
+          > 注：上游 feeds 的 luci feed pin 在远端已失效，构建时已改写为 fxfall/luci 当前 master；仅调整构建配置，源码零改动。
           EOF
           )
 
