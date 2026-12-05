@@ -19,20 +19,21 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 | 工作流 | 内容 | Release tag |
 |---|---|---|
 | `Build ZWRT SG350H` | 上游默认配置 | `zwrt-SG350H-<日期>-<sha>` |
-| `Build ZWRT SG350H full (5 plugins)` | 额外编入 5 个插件 | `zwrt-SG350H-full-<日期>-<sha>` |
+| `Build ZWRT SG350H full (6 plugins)` | 额外编入 5 个插件 | `zwrt-SG350H-full-<日期>-<sha>` |
 
 两套 tag / artifact 名互不覆盖，可按需选刷。
 
-**full 版额外编入的 5 个插件**（都是上游树内置包，无 feed、无源码改动）：
+**full 版额外编入的 6 个插件**（都是上游树内置包，无 feed、无源码改动）：
 
 - `luci-app-zte-iptv` + `zte-iptv-omcproxy` + `zte-iptv-msd` — ZTE IPTV（二层桥 / 组播代理 / MSD Hub）
 - `luci-app-prism` — 轻量透明代理 + NPU TUN 直通
 - `luci-app-flowproxy` — 流量分流
 - `dae` — eBPF 透明代理
 - `mcfast` — 组播入口 eBPF 快转
+- `luci-app-lumen` — 轻量纯 C 边缘网关（DNS/DDNS/ACME/TLS 反代/中继）
 
 full 版为支持 eBPF 额外启用宿主 LLVM 工具链与内核 `CONFIG_DEBUG_INFO_BTF`；
-编译后会校验 manifest 中 7 个包（含 2 个 iptv 子包）全部进镜像、内核 BTF 已落地，缺一即失败。
+编译后会校验 manifest 中 8 个包（含 2 个 iptv 子包）全部进镜像、内核 BTF 已落地，缺一即失败。
 
 ## 触发方式
 

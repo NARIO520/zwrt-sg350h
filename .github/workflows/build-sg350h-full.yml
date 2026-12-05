@@ -1,4 +1,4 @@
-name: Build ZWRT SG350H full (5 plugins)
+name: Build ZWRT SG350H full (6 plugins)
 
 # 在纯上游源码上编入 5 个内置插件，不修改任何上游文件：
 #   luci-app-zte-iptv (+ zte-iptv-omcproxy / zte-iptv-msd)  package/zte/
@@ -141,6 +141,7 @@ jobs:
           CONFIG_PACKAGE_luci-app-flowproxy=y
           CONFIG_PACKAGE_dae=y
           CONFIG_PACKAGE_mcfast=y
+          CONFIG_PACKAGE_luci-app-lumen=y
           EOF
 
           check() {
@@ -156,6 +157,7 @@ jobs:
               CONFIG_PACKAGE_luci-app-flowproxy \
               CONFIG_PACKAGE_dae \
               CONFIG_PACKAGE_mcfast \
+              CONFIG_PACKAGE_luci-app-lumen \
               CONFIG_BPF_TOOLCHAIN_HOST \
               CONFIG_KERNEL_DEBUG_INFO_BTF
             do
@@ -187,6 +189,7 @@ jobs:
           CONFIG_PACKAGE_luci-app-flowproxy=y
           CONFIG_PACKAGE_dae=y
           CONFIG_PACKAGE_mcfast=y
+          CONFIG_PACKAGE_luci-app-lumen=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
           CONFIG_KERNEL_DEBUG_INFO_BTF=y
           EOF
@@ -223,7 +226,7 @@ jobs:
           man=$(find bin/targets -name '*.manifest' | head -1)
           echo "manifest: $man"
           cat "$man"
-          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy dae mcfast; do
+          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy dae mcfast luci-app-lumen; do
             if grep -qE "^${p} " "$man"; then
               echo "OK   镜像包含 $p"
             else
@@ -278,7 +281,7 @@ jobs:
 
           ASSETS=$(cd out && ls -1 | sed 's/^/- `/; s/$/`/')
           NOTES=$(cat <<EOF
-          **${DEVICE_LABEL}（含 5 个插件）** 固件，纯编译上游 \`fxfall/ZWRT\`，未对源码做任何修改。
+          **${DEVICE_LABEL}（含 6 个插件）** 固件，纯编译上游 \`fxfall/ZWRT\`，未对源码做任何修改。
 
           | 项目 | 内容 |
           |---|---|
@@ -293,6 +296,7 @@ jobs:
           - \`luci-app-flowproxy\` — FlowProxy 流量分流
           - \`dae\` — eBPF 透明代理（已启用内核 BTF）
           - \`mcfast\` — 组播入口 eBPF 快转
+          - \`luci-app-lumen\` — 轻量纯 C 边缘网关（DNS/DDNS/ACME/TLS 反代/中继）
 
           ### 产物
 
