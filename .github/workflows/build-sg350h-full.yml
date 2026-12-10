@@ -342,7 +342,7 @@ jobs:
           for v in "" "-full"; do
             gh api --paginate "repos/${REPO}/releases?per_page=100" \
               --jq '.[].tag_name' \
-              | grep -E "^zwrt-${DEVICE_LABEL}${v}-" \
+              | grep -E "^zwrt-${DEVICE_LABEL}${v}-[0-9]{8}-" \
               | sort \
               | head -n -3 \
               | while read -r tag; do
