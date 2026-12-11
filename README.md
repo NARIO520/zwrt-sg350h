@@ -47,7 +47,7 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链与内核 `CONFIG_DEBUG_
 同时出现在 **Releases** 和 Actions artifact（保留 30 天）里：
 
 - `*squashfs-sysupgrade.bin` — 网页升级（保留配置刷写）
-- `*initramfs.itb` — 内存引导（TTL / TFTP 救砖用）
+- `*initramfs.itb` — 内存引导（TTL / TFTP 救砖用，**仅 plain 版提供**）
 - `sha256sums`、`*manifest`、`profiles.json`
 
 产物名带上游短 SHA，例如 `zwrt-SG350H-1a2b3c4`。

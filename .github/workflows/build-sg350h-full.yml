@@ -131,7 +131,7 @@ jobs:
           CONFIG_TARGET_zte=y
           CONFIG_TARGET_zte_zx279133=y
           CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y
-          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          # full 版不发布 initramfs.itb，关闭 INITRAMFS 节省构建时间（plain 版保留）
 
           # DEVEL 用来让 BPF_TOOLCHAIN 这个 choice 的 prompt 显形，否则会被强制回默认
           # 的「源码编译 LLVM」（USE_LLVM_BUILD），多花一小时且吃磁盘
@@ -252,7 +252,8 @@ jobs:
         run: |
           mkdir -p ../out
           find bin/targets -type f -print | sort
-          find bin/targets -type f \( -name '*sysupgrade*' -o -name '*.itb' \
+          # full 版不打包 initramfs itb 救砖镜像（plain 版保留）
+          find bin/targets -type f \( -name '*sysupgrade*' \
             -o -name 'sha256sums' -o -name '*.manifest' -o -name 'profiles.json' \) \
             -exec cp -v {} ../out/ \;
           # 与 plain 版共用同一 Release：文件名全部加 -full 后缀避免重名冲突
