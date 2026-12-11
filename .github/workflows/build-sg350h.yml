@@ -27,7 +27,7 @@ env:
   DEVICE: star_sg350h
   DEVICE_LABEL: SG350H
   UPSTREAM: fxfall/ZWRT
-  UPSTREAM_REF: master
+  UPSTREAM_REF: next
 
 jobs:
   build:

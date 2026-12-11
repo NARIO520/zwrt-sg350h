@@ -36,7 +36,7 @@ env:
   DEVICE_LABEL: SG350H
   VARIANT: full
   UPSTREAM: fxfall/ZWRT
-  UPSTREAM_REF: master
+  UPSTREAM_REF: next
 
 jobs:
   build:
