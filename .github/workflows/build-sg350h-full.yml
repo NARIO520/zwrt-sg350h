@@ -255,6 +255,16 @@ jobs:
           find bin/targets -type f \( -name '*sysupgrade*' -o -name '*.itb' \
             -o -name 'sha256sums' -o -name '*.manifest' -o -name 'profiles.json' \) \
             -exec cp -v {} ../out/ \;
+          # 与 plain 版共用同一 Release：文件名全部加 -full 后缀避免重名冲突
+          cd ../out
+          for f in *; do
+            base="${f%.*}"; ext="${f##*.}"
+            if [ "$base" = "$f" ]; then
+              mv "$f" "${f}-full"
+            else
+              mv "$f" "${base}-full.${ext}"
+            fi
+          done
           ls -lh ../out
           du -sh ../out
           echo "IMAGE_COUNT=$(find ../out -type f | wc -l)" >> "$GITHUB_ENV"
@@ -287,13 +297,16 @@ jobs:
         run: |
           TAG="$CUSTOM_TAG"
           if [ -z "$TAG" ]; then
-            TAG="zwrt-${DEVICE_LABEL}-${VARIANT}-$(date -u +%Y%m%d)-${UPSTREAM_SHA}"
+            # 与 plain 版共用同一 tag：zwrt-<机型>-<日期>-<sha>
+            TAG="zwrt-${DEVICE_LABEL}-$(date -u +%Y%m%d)-${UPSTREAM_SHA}"
           fi
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
 
           ASSETS=$(cd out && ls -1 | sed 's/^/- `/; s/$/`/')
           NOTES=$(cat <<EOF
           **${DEVICE_LABEL}（含 6 个插件）** 固件，纯编译上游 \`fxfall/ZWRT\`，未对源码做任何修改。
+
+          本 Release 同时包含 **plain**（上游默认）与 **full**（含插件）两套固件：文件名带 \`-full\` 后缀的是 full 版。
 
           | 项目 | 内容 |
           |---|---|
@@ -321,11 +334,11 @@ jobs:
           )
 
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            echo "release $TAG 已存在，覆盖资产"
+            echo "release $TAG 已存在（plain 版可能已发布），合并上传 full 资产"
             gh release upload "$TAG" out/* --repo "$REPO" --clobber
           else
             gh release create "$TAG" out/* --repo "$REPO" \
-              --title "ZWRT ${DEVICE_LABEL} ${VARIANT} ${TAG}" \
+              --title "ZWRT ${DEVICE_LABEL} ${TAG}" \
               --notes "$NOTES" \
               --target main \
               --latest
@@ -338,19 +351,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
-          # 每个版本（plain / full）只保留最新 3 份 Release，更早的连同 tag 一并删除
-          for v in "" "-full"; do
-            gh api --paginate "repos/${REPO}/releases?per_page=100" \
-              --jq '.[].tag_name' \
-              | grep -E "^zwrt-${DEVICE_LABEL}${v}-[0-9]{8}-" \
-              | sort \
-              | head -n -3 \
-              | while read -r tag; do
-                  echo "删除旧 Release: $tag"
-                  gh release delete "$tag" --repo "$REPO" --cleanup-tag --yes
-                done
-          done
-          echo "清理完成：每个版本保留最新 3 份"
+          # 每个机型只保留最新 3 份 Release（plain 与 full 已合并到同一 Release）
+          gh api --paginate "repos/${REPO}/releases?per_page=100" \
+            --jq '.[].tag_name' \
+            | grep -E "^zwrt-${DEVICE_LABEL}-[0-9]{8}-" \
+            | sort \
+            | head -n -3 \
+            | while read -r tag; do
+                echo "删除旧 Release: $tag"
+                gh release delete "$tag" --repo "$REPO" --cleanup-tag --yes
+              done
+          echo "清理完成：每个机型保留最新 3 份"
 
       - name: Summary
         if: always()
