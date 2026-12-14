@@ -1,0 +1,473 @@
+name: Build ZWRT SG350H full (12 plugins)
+
+# 在纯上游源码上编入 5 个内置插件，不修改任何上游文件：
+#   luci-app-zte-iptv (+ zte-iptv-omcproxy / zte-iptv-msd)  package/zte/
+#   luci-app-prism                                          package/fxfall/luci-app-prism
+#   luci-app-flowproxy                                      package/fxfall/luci-app-flowproxy
+#   dae                                                     package/network/services/dae
+#   mcfast                                                  package/network/services/mcfast
+#
+# 两处关键配置：
+#   1. BPF 工具链用宿主机 LLVM（CONFIG_BPF_TOOLCHAIN_HOST），否则默认会源码编译 LLVM
+#   2. 打开内核 BTF，dae 的 eBPF 程序依赖它（上游 dae/Makefile 明确要求）
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "自定义发布 tag（留空则自动生成 zwrt-SG350H-full-<日期>-<sha>）"
+        required: false
+        default: ""
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - ".github/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-sg350h-full
+  cancel-in-progress: false
+
+env:
+  DEVICE: star_sg350h
+  DEVICE_LABEL: SG350H
+  VARIANT: full
+  UPSTREAM: fxfall/ZWRT
+  UPSTREAM_REF: next
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+
+    steps:
+      - name: Show runner resources
+        run: |
+          nproc
+          free -h
+          df -h /
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /opt/az /usr/share/swift /var/lib/docker /var/lib/containerd \
+            /usr/local/go /usr/lib/jvm /usr/lib/mono /opt/microsoft
+          sudo apt-get clean
+          df -h /
+
+      - name: Add swap (防止并发编译被 OOM kill)
+        run: |
+          # 尽力而为：任何一步失败都不阻断构建
+          if [ ! -f /swapfile ]; then
+            sudo fallocate -l 8G /swapfile \
+              || sudo dd if=/dev/zero of=/swapfile bs=1M count=8192 \
+              || echo "::warning::无法创建 swapfile，跳过"
+          fi
+          if [ -f /swapfile ]; then
+            sudo chmod 600 /swapfile || true
+            sudo mkswap /swapfile || true
+            sudo swapon /swapfile || echo "::warning::swapon 失败，跳过"
+          fi
+          free -h
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang llvm lld dwarves \
+            flex bison g++ gawk gcc-multilib g++-multilib \
+            gettext git libncurses-dev libssl-dev python3-distutils \
+            python3-setuptools rsync unzip zlib1g-dev file wget curl \
+            ca-certificates subversion libelf-dev swig time patch \
+            autoconf automake autopoint bzip2 libtool pkg-config libzstd-dev \
+            cpio device-tree-compiler lzma xz-utils
+          echo "--- host LLVM 版本检查（eBPF 需要 clang>=12 及 llc/opt/llvm-dis/llvm-strip）"
+          clang --version | head -1
+          for t in clang llc opt llvm-dis llvm-strip; do
+            printf '%-12s %s\n' "$t" "$(command -v $t || echo MISSING)"
+          done
+          pahole --version || true
+          df -h /
+
+      - name: Clone upstream ${{ env.UPSTREAM }}
+        run: |
+          git clone --depth 1 --branch "$UPSTREAM_REF" "https://github.com/$UPSTREAM.git" ZWRT
+          cd ZWRT
+          echo "UPSTREAM_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          git log -1 --format='%h %ad %s' --date=iso
+
+      - name: Verify upstream is unmodified
+        working-directory: ZWRT
+        run: |
+          if ! git diff --quiet; then
+            echo "::error::上游源码被修改，违背纯上游编译原则"
+            git diff --stat
+            exit 1
+          fi
+          echo "✓ 工作树干净，未对上游源码做任何修改"
+
+      - name: Detect upstream version
+        working-directory: ZWRT
+        run: |
+          # 上游无 tag/VERSION 文件：next 分支即 ZWRT v4.0（ZFP V4.0）架构。
+          # 从 README 提取版本号与内核版本，失败则回退默认值。
+          ZWRT_VER=$(grep -oP 'ZWRT v\K[0-9]+\.[0-9]+' README.md | head -1 || true)
+          KERNEL_VER=$(grep -oP 'Linux \K[0-9]+\.[0-9]+\.[0-9]+' README.md | head -1 || true)
+          BASE_VER=$(grep -oP 'openwrt-\K[0-9]+\.[0-9]+' README.md | head -1 || true)
+          echo "ZWRT_VER=${ZWRT_VER:-4.0}" >> "$GITHUB_ENV"
+          echo "KERNEL_VER=${KERNEL_VER:-7.3.8}" >> "$GITHUB_ENV"
+          echo "BASE_VER=${BASE_VER:-25.12}" >> "$GITHUB_ENV"
+          echo "上游版本: ZWRT ${ZWRT_VER:-4.0} / ImmortalWrt ${BASE_VER:-25.12} / Linux ${KERNEL_VER:-7.3.8}"
+
+      - name: Preflight check pinned feed commits are reachable
+        working-directory: ZWRT
+        run: |
+          # 纯上游原则下不改写 feeds.conf.default；这里只做可达性预检，
+          # 上游 pin 若被 force-push 抹掉则提前失败并给出明确原因。
+          FAIL=0
+          while read -r _ name url; do
+            case "$url" in
+              *^*) ;;
+              *) continue ;;
+            esac
+            repo="${url%%^*}"
+            sha="${url##*^}"
+            printf '%-12s %s\n' "$name" "$sha"
+            if git ls-remote "$repo" >/dev/null 2>&1; then
+              echo "  OK   仓库可达"
+            else
+              echo "  ::error::feed 仓库不可达: $repo"
+              FAIL=1
+              continue
+            fi
+            if git init -q /tmp/pincheck-"$name" \
+               && git -C /tmp/pincheck-"$name" fetch -q --depth 1 --filter=blob:none --no-tags "$repo" "$sha" 2>/dev/null; then
+              echo "  OK   pin 提交可拉取"
+            else
+              echo "  ::error::上游 feeds.conf.default 里 $name 的 pin $sha 已不可达（远端被 force-push）"
+              echo "  ::error::为保持纯上游编译，本工作流不会改写该 pin；请等待上游修复或临时指定其他上游分支"
+              FAIL=1
+            fi
+            rm -rf /tmp/pincheck-"$name"
+          done < feeds.conf.default
+          test "$FAIL" -eq 0
+
+      - name: Update and install feeds
+        working-directory: ZWRT
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Restore download cache
+        uses: actions/cache@v4
+        with:
+          path: ZWRT/dl
+          key: zwrt-dl-${{ env.DEVICE }}-${{ env.VARIANT }}-${{ github.run_id }}
+          restore-keys: |
+            zwrt-dl-${{ env.DEVICE }}-${{ env.VARIANT }}-
+            zwrt-dl-${{ env.DEVICE }}-
+
+      - name: Configure ${{ env.DEVICE_LABEL }} + plugins
+        working-directory: ZWRT
+        run: |
+          # 上游树本身有约 170 条 Kconfig 递归依赖（v1 只选 target 也存在，rc=0 不算失败），
+          # 解析顺序偶尔会丢掉 prompt 被隐藏的符号，所以带一次重试。
+          cat > .config <<EOF
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y
+          # full 版不发布 initramfs.itb，关闭 INITRAMFS 节省构建时间（plain 版保留）
+
+          # DEVEL 用来让 BPF_TOOLCHAIN 这个 choice 的 prompt 显形，否则会被强制回默认
+          # 的「源码编译 LLVM」（USE_LLVM_BUILD），多花一小时且吃磁盘
+          CONFIG_DEVEL=y
+          CONFIG_BPF_TOOLCHAIN_HOST=y
+
+          # dae 的 eBPF 程序需要内核 BTF；DEBUG_INFO_REDUCED 必须关掉，否则 BTF 生不出来
+          CONFIG_KERNEL_DEBUG_INFO=y
+          # CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
+          CONFIG_KERNEL_DEBUG_INFO_BTF=y
+          # CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES is not set
+          CONFIG_KERNEL_BPF_EVENTS=y
+
+          # 插件（12 个包）
+          CONFIG_PACKAGE_luci-app-zte-iptv=y
+          CONFIG_PACKAGE_zte-iptv-omcproxy=y
+          CONFIG_PACKAGE_zte-iptv-msd=y
+          CONFIG_PACKAGE_luci-app-prism=y
+          CONFIG_PACKAGE_luci-app-flowproxy=y
+          CONFIG_PACKAGE_dae=y
+          CONFIG_PACKAGE_mcfast=y
+          CONFIG_PACKAGE_luci-app-lumen=y
+          CONFIG_PACKAGE_luci-app-zte-mesh=y
+          CONFIG_PACKAGE_zte-meshd=y
+          CONFIG_PACKAGE_luci-app-zte-audit=y
+          CONFIG_PACKAGE_zte-audit=y
+          EOF
+
+          check() {
+            echo "--- 关键符号"
+            grep -E '^CONFIG_(TARGET_zte|DEVEL|BPF_TOOLCHAIN|HAS_BPF|NEED_BPF|USE_LLVM|KERNEL_DEBUG_INFO|KERNEL_BPF_EVENTS)' .config | sort
+            echo "--- 逐个校验"
+            FAIL=0
+            for sym in \
+              CONFIG_PACKAGE_luci-app-zte-iptv \
+              CONFIG_PACKAGE_zte-iptv-omcproxy \
+              CONFIG_PACKAGE_zte-iptv-msd \
+              CONFIG_PACKAGE_luci-app-prism \
+              CONFIG_PACKAGE_luci-app-flowproxy \
+              CONFIG_PACKAGE_dae \
+              CONFIG_PACKAGE_mcfast \
+              CONFIG_PACKAGE_luci-app-lumen \
+              CONFIG_PACKAGE_luci-app-zte-mesh \
+              CONFIG_PACKAGE_zte-meshd \
+              CONFIG_PACKAGE_luci-app-zte-audit \
+              CONFIG_PACKAGE_zte-audit \
+              CONFIG_BPF_TOOLCHAIN_HOST \
+              CONFIG_KERNEL_DEBUG_INFO_BTF
+            do
+              if grep -qx "${sym}=y" .config; then
+                echo "OK   ${sym}"
+              else
+                echo "MISS ${sym}"
+                FAIL=1
+              fi
+            done
+            if grep -qx 'CONFIG_USE_LLVM_BUILD=y' .config; then
+              echo "BAD  回退到源码编译 LLVM（CONFIG_USE_LLVM_BUILD=y）"
+              FAIL=1
+            fi
+            return $FAIL
+          }
+
+          make defconfig 2>&1 | tee defconfig.log
+          echo "--- defconfig WARNING"
+          grep -i '^warning' defconfig.log || echo "(无)"
+
+          if ! check; then
+            echo "==> 第一轮有符号被 Kconfig 丢弃，追加后重跑一次 defconfig"
+            cat >> .config <<EOF
+          CONFIG_PACKAGE_luci-app-zte-iptv=y
+          CONFIG_PACKAGE_zte-iptv-omcproxy=y
+          CONFIG_PACKAGE_zte-iptv-msd=y
+          CONFIG_PACKAGE_luci-app-prism=y
+          CONFIG_PACKAGE_luci-app-flowproxy=y
+          CONFIG_PACKAGE_dae=y
+          CONFIG_PACKAGE_mcfast=y
+          CONFIG_PACKAGE_luci-app-lumen=y
+          CONFIG_PACKAGE_luci-app-zte-mesh=y
+          CONFIG_PACKAGE_zte-meshd=y
+          CONFIG_PACKAGE_luci-app-zte-audit=y
+          CONFIG_PACKAGE_zte-audit=y
+          CONFIG_BPF_TOOLCHAIN_HOST=y
+          CONFIG_KERNEL_DEBUG_INFO_BTF=y
+          EOF
+            make defconfig 2>&1 | tee -a defconfig.log
+            if ! check; then
+              echo "::error::关键符号第二轮仍未生效，停止构建（见 defconfig.log）"
+              exit 1
+            fi
+          fi
+          echo "✓ 全部关键符号就绪"
+
+      - name: Download sources
+        working-directory: ZWRT
+        run: make -j"$(nproc)" download
+
+      - name: Build firmware
+        working-directory: ZWRT
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" 2>&1 | tee build.log
+          df -h /
+
+      - name: Verify kernel BTF and image packages
+        working-directory: ZWRT
+        run: |
+          kcfg=$(find build_dir -maxdepth 4 -name ".config" -path "*linux*" | head -1)
+          echo "kernel config: $kcfg"
+          if [ -n "$kcfg" ] && grep -qx 'CONFIG_DEBUG_INFO_BTF=y' "$kcfg"; then
+            echo "OK   内核已启用 BTF（dae 可用）"
+          else
+            echo "::warning::内核 BTF 未生效，dae 的 eBPF 功能可能不可用"
+          fi
+
+          man=$(find bin/targets -name '*.manifest' | head -1)
+          echo "manifest: $man"
+          cat "$man"
+          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy dae mcfast luci-app-lumen luci-app-zte-mesh zte-meshd luci-app-zte-audit zte-audit; do
+            if grep -qE "^${p} " "$man"; then
+              echo "OK   镜像包含 $p"
+            else
+              echo "::error::镜像里没有 $p"
+              exit 1
+            fi
+          done
+
+      - name: Collect images
+        working-directory: ZWRT
+        run: |
+          mkdir -p ../out
+          find bin/targets -type f -print | sort
+          # full 版不打包 initramfs itb 救砖镜像（plain 版保留）；Release 只保留固件
+          find bin/targets -type f -name '*sysupgrade*' \
+            -exec cp -v {} ../out/ \;
+          # 与 plain 版共用同一 Release：文件名全部加 -full 后缀避免重名冲突
+          cd ../out
+          for f in *; do
+            base="${f%.*}"; ext="${f##*.}"
+            if [ "$base" = "$f" ]; then
+              mv "$f" "${f}-full"
+            else
+              mv "$f" "${base}-full.${ext}"
+            fi
+          done
+          cd ..
+          ls -lh ../out
+          du -sh ../out
+          echo "IMAGE_COUNT=$(find ../out -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) | wc -l)" >> "$GITHUB_ENV"
+
+      - name: Write build metadata
+        working-directory: ZWRT
+        run: |
+          # 记录本次构建的版本信息与固件 sha256，供 publish 步骤生成 notes
+          python3 - "$DEVICE" "$VARIANT" <<'PY'
+          import glob, hashlib, json, os, sys
+
+          device, variant = sys.argv[1], sys.argv[2]
+          images = []
+          for p in sorted(glob.glob(os.path.join("../out", "*"))):
+              if not os.path.isfile(p) or not p.endswith((".bin", ".itb")):
+                  continue
+              h = hashlib.sha256()
+              with open(p, "rb") as fh:
+                  for chunk in iter(lambda: fh.read(1 << 20), b""):
+                      h.update(chunk)
+              images.append({
+                  "name": os.path.basename(p),
+                  "size": os.path.getsize(p),
+                  "sha256": h.hexdigest(),
+              })
+          meta = {
+              "device": device,
+              "variant": variant,
+              "upstream": os.environ["UPSTREAM"],
+              "upstream_ref": os.environ["UPSTREAM_REF"],
+              "upstream_sha": os.environ["UPSTREAM_SHA"],
+              "zwrt_version": os.environ.get("ZWRT_VER", ""),
+              "base_version": os.environ.get("BASE_VER", ""),
+              "kernel_version": os.environ.get("KERNEL_VER", ""),
+              "images": images,
+          }
+          out = os.path.join("../out", f"meta-{device}-{variant}.json")
+          with open(out, "w", encoding="utf-8") as fh:
+              json.dump(meta, fh, indent=2, ensure_ascii=False)
+          print(f"wrote {out}: {len(images)} image(s)")
+          PY
+          cat "../out/meta-${DEVICE}-${VARIANT}.json"
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-${{ env.DEVICE_LABEL }}-${{ env.VARIANT }}-${{ env.UPSTREAM_SHA }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ github.run_number }}
+          path: |
+            ZWRT/build.log
+            ZWRT/defconfig.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CUSTOM_TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          TAG="$CUSTOM_TAG"
+          if [ -z "$TAG" ]; then
+            # 与 plain 版共用同一 tag：zwrt-<机型>-<日期>-<sha>
+            TAG="zwrt-${DEVICE_LABEL}-$(date -u +%Y%m%d)-${UPSTREAM_SHA}"
+          fi
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+          # 只上传 .bin/.itb（排除 meta JSON）
+          FW=$(find out -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) | sort)
+
+          # plain 与 full 共用同一 Release：无论谁先跑完，最终 notes 都由本步骤
+          # 统一写入（版本说明 + 插件信息 + 全部固件 sha256），避免信息丢失。
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "release $TAG 已存在（plain 版先发布），走合并路径"
+          else
+            if gh release create "$TAG" $FW --repo "$REPO" \
+              --title "ZWRT ${DEVICE_LABEL} ${TAG}" \
+              --target main \
+              --latest; then
+              echo "release $TAG 已创建"
+            else
+              echo "::warning::create 失败（可能与 plain 版竞争），转合并路径"
+            fi
+          fi
+
+          # 上传自己的固件，再从 Release 拉取另一变体的固件
+          gh release upload "$TAG" $FW --repo "$REPO" --clobber
+          mkdir -p reltmp
+          gh release download "$TAG" --repo "$REPO" --dir reltmp --clobber || true
+
+          # 生成 notes：版本信息取自本变体 meta JSON，另一变体固件从 reltmp 现算 sha256
+          python3 .github/scripts/make_notes.py \
+            --meta "out/meta-${DEVICE}-${VARIANT}.json" \
+            --dist out --other reltmp \
+            --device-label "$DEVICE_LABEL" --device "$DEVICE" \
+            --tag "$TAG" \
+            --upstream "$UPSTREAM" --upstream-ref "$UPSTREAM_REF" --upstream-sha "$UPSTREAM_SHA" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --run-number "${{ github.run_number }}" \
+            --output notes.md
+          NOTES=$(cat notes.md)
+          gh release edit "$TAG" --repo "$REPO" --notes "$NOTES"
+          echo "https://github.com/${{ github.repository }}/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep newest 3 releases per version
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          # 每个机型只保留最新 3 份 Release（plain 与 full 已合并到同一 Release）
+          gh api --paginate "repos/${REPO}/releases?per_page=100" \
+            --jq '.[].tag_name' \
+            | grep -E "^zwrt-${DEVICE_LABEL}-[0-9]{8}-" \
+            | sort \
+            | head -n -3 \
+            | while read -r tag; do
+                echo "删除旧 Release: $tag"
+                gh release delete "$tag" --repo "$REPO" --cleanup-tag --yes
+              done
+          echo "清理完成：每个机型保留最新 3 份"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### ZWRT ${DEVICE_LABEL} / ${VARIANT}"
+            echo ""
+            echo "- 上游: \`${UPSTREAM}@${UPSTREAM_SHA}\`"
+            echo "- 设备: \`${DEVICE}\`"
+            echo "- 结果: ${{ job.status }}"
+            echo "- 产物数: ${IMAGE_COUNT:-0}"
+            echo "- Release: ${RELEASE_TAG:-（未发布）}"
+          } >> "$GITHUB_STEP_SUMMARY"

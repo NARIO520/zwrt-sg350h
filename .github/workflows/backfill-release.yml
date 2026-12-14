@@ -1,0 +1,116 @@
+name: Backfill release from artifact
+
+# 兜底工具：把某次已完成 run 的固件 artifact 直接发成 Release。
+# 适用场景：构建成功但发布步骤被跳过/失败（比如本次 run 用的是旧版工作流）。
+# runner 侧下载，不经过本地带宽。
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "已完成构建的 run id（不是 run number）"
+        required: true
+      tag:
+        description: "Release tag"
+        required: true
+      device_label:
+        description: "机型展示名（如 SG350H）"
+        required: true
+      device:
+        description: "机型代号（如 star_sg350h）"
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      TAG: ${{ inputs.tag }}
+      DEVICE_LABEL: ${{ inputs.device_label }}
+      DEVICE: ${{ inputs.device }}
+
+    steps:
+      - name: Download artifacts of run
+        run: |
+          mkdir -p out
+          gh run download "$RUN_ID" --repo "$REPO" --dir raw
+          find raw -type f -print
+          find raw -type f -exec cp -v {} out/ \;
+          ls -lh out
+          test -n "$(ls -A out)" || { echo "::error::没有取到产物"; exit 1; }
+
+      - name: Show firmware info
+        run: |
+          for f in out/*; do
+            echo "== $(basename "$f")  $(du -h "$f" | cut -f1)"
+          done
+          if ls out/*.bin >/dev/null 2>&1; then
+            echo "sysupgrade: $(basename "$(ls out/*sysupgrade*.bin | head -1)")"
+          fi
+
+      - name: Create or update release
+        run: |
+          # 优先用 run 产物里自带的 meta JSON（新版工作流构建的产物），
+          # 没有则合成一份最小 meta（版本号走脚本默认值）
+          META=""
+          for m in out/meta-*.json; do
+            [ -f "$m" ] && META="$m" && break
+          done
+          if [ -z "$META" ]; then
+            META=out/meta-backfill.json
+            python3 - "$DEVICE" "$META" <<'PY'
+          import hashlib, json, os, sys
+
+          device = sys.argv[1]
+          images = []
+          for p in sorted(os.listdir("out")):
+              if p.endswith((".bin", ".itb")):
+                  h = hashlib.sha256()
+                  with open(os.path.join("out", p), "rb") as fh:
+                      for chunk in iter(lambda: fh.read(1 << 20), b""):
+                          h.update(chunk)
+                  images.append({
+                      "name": p,
+                      "size": os.path.getsize(os.path.join("out", p)),
+                      "sha256": h.hexdigest(),
+                  })
+          meta = {
+              "device": device,
+              "variant": "backfill",
+              "upstream": "fxfall/ZWRT",
+              "upstream_ref": "next",
+              "upstream_sha": "",
+              "images": images,
+          }
+          with open(sys.argv[2], "w", encoding="utf-8") as fh:
+              json.dump(meta, fh, indent=2, ensure_ascii=False)
+          PY
+          fi
+          cat "$META"
+
+          FW=$(find out -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) | sort)
+          python3 .github/scripts/make_notes.py \
+            --meta "$META" \
+            --dist out \
+            --device-label "$DEVICE_LABEL" --device "$DEVICE" \
+            --tag "$TAG" \
+            --upstream "fxfall/ZWRT" --upstream-ref next --upstream-sha "" \
+            --run-url "https://github.com/${REPO}/actions/runs/${RUN_ID}" \
+            --output notes.md
+          NOTES=$(cat notes.md)
+
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" $FW --repo "$REPO" --clobber
+            gh release edit "$TAG" --repo "$REPO" --notes "$NOTES"
+          else
+            gh release create "$TAG" $FW --repo "$REPO" \
+              --title "ZWRT ${DEVICE_LABEL} ${TAG}" --notes "$NOTES" --target main --latest
+          fi
+          echo "https://github.com/${REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
