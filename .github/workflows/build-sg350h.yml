@@ -36,6 +36,9 @@ jobs:
     timeout-minutes: 355
 
     steps:
+      - name: Checkout build repo (make_notes.py 等仓库内脚本依赖此步骤)
+        uses: actions/checkout@v4
+
       - name: Show runner resources
         run: |
           nproc
