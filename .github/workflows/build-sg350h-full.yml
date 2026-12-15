@@ -330,7 +330,8 @@ jobs:
               mv "$f" "${base}-full.${ext}"
             fi
           done
-          cd ..
+          # 注意：不要在这里 cd .. —— cd ../out 后 CWD 是 out/，../out 仍解析到
+          # 同一目录；多余 cd .. 会跳出工作区，使 ../out 指向工作区外而失败
           ls -lh ../out
           du -sh ../out
           echo "IMAGE_COUNT=$(find ../out -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) | wc -l)" >> "$GITHUB_ENV"
