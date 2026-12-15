@@ -1,11 +1,14 @@
 name: Build ZWRT SG350H full (12 plugins)
 
-# 在纯上游源码上编入 5 个内置插件，不修改任何上游文件：
+# 在纯上游源码上编入 8 组插件（12 个包），不修改任何上游文件：
 #   luci-app-zte-iptv (+ zte-iptv-omcproxy / zte-iptv-msd)  package/zte/
 #   luci-app-prism                                          package/fxfall/luci-app-prism
 #   luci-app-flowproxy                                      package/fxfall/luci-app-flowproxy
 #   dae                                                     package/network/services/dae
 #   mcfast                                                  package/network/services/mcfast
+#   luci-app-lumen                                         package/fxfall/luci-app-lumen
+#   luci-app-zte-mesh (+ zte-meshd)                        package/zte/
+#   luci-app-zte-audit (+ zte-audit)                       package/zte/
 #
 # 两处关键配置：
 #   1. BPF 工具链用宿主机 LLVM（CONFIG_BPF_TOOLCHAIN_HOST），否则默认会源码编译 LLVM
@@ -15,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "自定义发布 tag（留空则自动生成 zwrt-SG350H-full-<日期>-<sha>）"
+        description: "自定义发布 tag（留空则自动生成 zwrt-SG350H-<日期>-<sha>（与 plain 版共用同一 tag））"
         required: false
         default: ""
   push:
@@ -451,10 +454,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
-          # 每个机型只保留最新 3 份 Release（plain 与 full 已合并到同一 Release）
+          # 每个机型只保留最新 3 份 Release（plain 与 full 已合并到同一 Release；
+          # 兼容清理早期 full 独立 tag 的旧 Release）
           gh api --paginate "repos/${REPO}/releases?per_page=100" \
             --jq '.[].tag_name' \
-            | grep -E "^zwrt-${DEVICE_LABEL}-[0-9]{8}-" \
+            | grep -E "^zwrt-${DEVICE_LABEL}(-full)?-[0-9]{8}-" \
             | sort \
             | head -n -3 \
             | while read -r tag; do
