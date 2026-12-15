@@ -37,6 +37,9 @@ jobs:
       DEVICE: ${{ inputs.device }}
 
     steps:
+      - name: Checkout build repo (make_notes.py 等仓库内脚本依赖此步骤)
+        uses: actions/checkout@v4
+
       - name: Download artifacts of run
         run: |
           mkdir -p out
