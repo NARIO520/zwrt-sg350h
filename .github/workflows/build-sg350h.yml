@@ -307,10 +307,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
-          # 每个机型只保留最新 3 份 Release（plain 与 full 已合并到同一 Release）
+          # 每个机型只保留最新 3 份 Release（plain 与 full 已合并到同一 Release；
+          # 兼容清理早期 full 独立 tag 的旧 Release）
           gh api --paginate "repos/${REPO}/releases?per_page=100" \
             --jq '.[].tag_name' \
-            | grep -E "^zwrt-${DEVICE_LABEL}-[0-9]{8}-" \
+            | grep -E "^zwrt-${DEVICE_LABEL}(-full)?-[0-9]{8}-" \
             | sort \
             | head -n -3 \
             | while read -r tag; do
