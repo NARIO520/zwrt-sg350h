@@ -459,8 +459,10 @@ jobs:
           gh api --paginate "repos/${REPO}/releases?per_page=100" \
             --jq '.[].tag_name' \
             | grep -E "^zwrt-${DEVICE_LABEL}(-full)?-[0-9]{8}-" \
+            | sed -E "s/^zwrt-${DEVICE_LABEL}(-full)?-([0-9]{8})-.*/\2 &/" \
             | sort \
             | head -n -3 \
+            | cut -d' ' -f2- \
             | while read -r tag; do
                 echo "删除旧 Release: $tag"
                 gh release delete "$tag" --repo "$REPO" --cleanup-tag --yes
