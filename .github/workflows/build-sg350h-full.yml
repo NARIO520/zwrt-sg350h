@@ -465,7 +465,8 @@ jobs:
             | cut -d' ' -f2- \
             | while read -r tag; do
                 echo "删除旧 Release: $tag"
-                gh release delete "$tag" --repo "$REPO" --cleanup-tag --yes
+                gh release delete "$tag" --repo "$REPO" --cleanup-tag --yes \
+                  || echo "  skip $tag（tag ref 已不存在，仅 Release 对象残留，不影响构建）"
               done
           echo "清理完成：每个机型保留最新 3 份"
 
