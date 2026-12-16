@@ -2,12 +2,15 @@ name: Build ZWRT SG350H
 
 # 纯上游编译：克隆 fxfall/ZWRT，不打补丁、不加 files/、不改源码，
 # 只用 target/device 三行 .config 选机型。
+#
+# 构建与发布拆成两个 job：publish job 按机型共享 concurrency 锁，
+# plain / full 两套工作流的发布步骤严格串行，避免同时改写同一个 Release。
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "自定义发布 tag（留空则自动生成 zwrt-SG350H-<日期>-<sha>）"
+        description: "自定义发布 tag（留空则自动生成 zwrt-SG350H-<上游提交日期>-<sha>）"
         required: false
         default: ""
   push:
@@ -34,6 +37,9 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 355
+    outputs:
+      upstream_sha: ${{ steps.clone.outputs.upstream_sha }}
+      tag_date: ${{ steps.clone.outputs.tag_date }}
 
     steps:
       - name: Checkout build repo (make_notes.py 等仓库内脚本依赖此步骤)
@@ -82,10 +88,18 @@ jobs:
           df -h /
 
       - name: Clone upstream ${{ env.UPSTREAM }}
+        id: clone
         run: |
           git clone --depth 1 --branch "$UPSTREAM_REF" "https://github.com/$UPSTREAM.git" ZWRT
           cd ZWRT
-          echo "UPSTREAM_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          SHA=$(git rev-parse --short HEAD)
+          # tag 日期取上游 commit 的 UTC 日期（不是构建完成时间），
+          # 保证 plain / full 无论排队多久或跨 UTC 午夜都算出完全相同的 tag
+          TAG_DATE=$(TZ=UTC date -u -d "@$(git log -1 --format=%ct)" +%Y%m%d)
+          echo "UPSTREAM_SHA=$SHA" >> "$GITHUB_ENV"
+          echo "TAG_DATE=$TAG_DATE" >> "$GITHUB_ENV"
+          echo "upstream_sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "tag_date=$TAG_DATE" >> "$GITHUB_OUTPUT"
           git log -1 --format='%h %ad %s' --date=iso
 
       - name: Verify upstream is unmodified
@@ -116,19 +130,25 @@ jobs:
         run: |
           # 纯上游原则下不改写 feeds.conf.default；这里只做可达性预检，
           # 上游 pin 若被 force-push 抹掉则提前失败并给出明确原因。
+          # 只处理带 ^<commit> pin 的 src-git / src-git-full 行；带 ;<branch> 的条目跳过。
           FAIL=0
-          while read -r _ name url; do
+          while read -r kind name url _rest; do
+            case "$kind" in
+              src-git|src-git-full) ;;
+              *) continue ;;
+            esac
             case "$url" in
               *^*) ;;
               *) continue ;;
             esac
             repo="${url%%^*}"
+            repo="${repo%%;*}"
             sha="${url##*^}"
             printf '%-12s %s\n' "$name" "$sha"
             if git ls-remote "$repo" >/dev/null 2>&1; then
               echo "  OK   仓库可达"
             else
-              echo "  ::error::feed 仓库不可达: $repo"
+              echo "::error::feed 仓库不可达: $repo"
               FAIL=1
               continue
             fi
@@ -136,8 +156,8 @@ jobs:
                && git -C /tmp/pincheck-"$name" fetch -q --depth 1 --filter=blob:none --no-tags "$repo" "$sha" 2>/dev/null; then
               echo "  OK   pin 提交可拉取"
             else
-              echo "  ::error::上游 feeds.conf.default 里 $name 的 pin $sha 已不可达（远端被 force-push）"
-              echo "  ::error::为保持纯上游编译，本工作流不会改写该 pin；请等待上游修复或临时指定其他上游分支"
+              echo "::error::上游 feeds.conf.default 里 $name 的 pin $sha 已不可达（远端被 force-push）"
+              echo "::error::为保持纯上游编译，本工作流不会改写该 pin；请等待上游修复或临时指定其他上游分支"
               FAIL=1
             fi
             rm -rf /tmp/pincheck-"$name"
@@ -198,7 +218,7 @@ jobs:
       - name: Write build metadata
         working-directory: ZWRT
         run: |
-          # 记录本次构建的版本信息与固件 sha256，供 publish 步骤生成 notes
+          # 记录本次构建的版本信息与固件 sha256（meta 仅进 artifact，不进 Release）
           python3 - "$DEVICE" "$VARIANT" <<'PY'
           import glob, hashlib, json, os, sys
 
@@ -237,7 +257,7 @@ jobs:
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zwrt-${{ env.DEVICE_LABEL }}-${{ env.UPSTREAM_SHA }}
+          name: zwrt-${{ env.DEVICE_LABEL }}-${{ env.VARIANT }}-${{ steps.clone.outputs.upstream_sha }}
           path: out/
           if-no-files-found: error
           retention-days: 30
@@ -251,8 +271,42 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### ZWRT ${DEVICE_LABEL} / ${VARIANT} 构建"
+            echo ""
+            echo "- 上游: \`${UPSTREAM}@${UPSTREAM_SHA}\`"
+            echo "- 设备: \`${DEVICE}\`"
+            echo "- 结果: ${{ job.status }}"
+            echo "- 产物数: ${IMAGE_COUNT:-0}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # 发布阶段：与另一变体共享 concurrency group（publish-<机型>），严格串行，
+  # 避免 plain / full 同时 create / upload / edit 同一个 Release 的竞态。
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    concurrency:
+      group: publish-star_sg350h
+      cancel-in-progress: false
+    env:
+      UPSTREAM_SHA: ${{ needs.build.outputs.upstream_sha }}
+      TAG_DATE: ${{ needs.build.outputs.tag_date }}
+
+    steps:
+      - name: Checkout build repo (make_notes.py 等仓库内脚本依赖此步骤)
+        uses: actions/checkout@v4
+
+      - name: Download firmware artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: zwrt-${{ env.DEVICE_LABEL }}-${{ env.VARIANT }}-${{ needs.build.outputs.upstream_sha }}
+          path: out
+
       - name: Publish release
-        if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CUSTOM_TAG: ${{ inputs.tag }}
@@ -260,34 +314,33 @@ jobs:
         run: |
           TAG="$CUSTOM_TAG"
           if [ -z "$TAG" ]; then
-            TAG="zwrt-${DEVICE_LABEL}-$(date -u +%Y%m%d)-${UPSTREAM_SHA}"
+            # tag 日期来自上游 commit（见 clone 步骤），plain / full 必然一致
+            TAG="zwrt-${DEVICE_LABEL}-${TAG_DATE}-${UPSTREAM_SHA}"
           fi
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
 
           # 只上传 .bin/.itb（排除 meta JSON）
           FW=$(find out -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) | sort)
 
-          # plain 与 full 共用同一 Release：无论谁先跑完，最终 notes 都由本步骤
-          # 统一写入（版本说明 + 插件信息 + 全部固件 sha256），避免信息丢失。
+          # plain 与 full 共用同一 Release：先把固件 upload --clobber 到位，
+          # 再把 Release 上的全部资产下载回来生成 notes（另一变体已在串行锁内写完）。
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             echo "release $TAG 已存在（另一变体先发布），走合并路径"
+            gh release upload "$TAG" $FW --repo "$REPO" --clobber
+          elif gh release create "$TAG" $FW --repo "$REPO" \
+            --title "ZWRT ${DEVICE_LABEL} ${TAG}" \
+            --target main \
+            --latest; then
+            echo "release $TAG 已创建"
           else
-            if gh release create "$TAG" $FW --repo "$REPO" \
-              --title "ZWRT ${DEVICE_LABEL} ${TAG}" \
-              --target main \
-              --latest; then
-              echo "release $TAG 已创建"
-            else
-              echo "::warning::create 失败（可能与另一变体竞争），转合并路径"
-            fi
+            echo "::warning::create 失败（可能已由另一变体创建），转合并路径"
+            gh release upload "$TAG" $FW --repo "$REPO" --clobber
           fi
 
-          # 上传自己的固件，再从 Release 拉取另一变体的固件
-          gh release upload "$TAG" $FW --repo "$REPO" --clobber
+          # 从 Release 拉回全部资产（自己 + 另一变体），notes 按真实资产生成
           mkdir -p reltmp
-          gh release download "$TAG" --repo "$REPO" --dir reltmp --clobber || true
+          gh release download "$TAG" --repo "$REPO" --dir reltmp --clobber
 
-          # 生成 notes：版本信息取自本变体 meta JSON，另一变体固件从 reltmp 现算 sha256
           python3 .github/scripts/make_notes.py \
             --meta "out/meta-${DEVICE}-${VARIANT}.json" \
             --dist out --other reltmp \
@@ -301,37 +354,45 @@ jobs:
           gh release edit "$TAG" --repo "$REPO" --notes "$NOTES"
           echo "https://github.com/${{ github.repository }}/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Keep newest 3 releases per version
+      - name: Keep newest 3 releases
         if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
-          # 每个机型只保留最新 3 份 Release（plain 与 full 已合并到同一 Release；
-          # 兼容清理早期 full 独立 tag 的旧 Release）
+          # 每个仓库只托管单一机型：按 Release 实际创建时间保留最新 3 份
+          # （不再用 tag 里的日期字符串排序；自定义 tag 的 Release 也纳入清理）。
           gh api --paginate "repos/${REPO}/releases?per_page=100" \
-            --jq '.[].tag_name' \
-            | grep -E "^zwrt-${DEVICE_LABEL}(-full)?-[0-9]{8}-" \
-            | sed -E "s/^zwrt-${DEVICE_LABEL}(-full)?-([0-9]{8})-.*/\2 &/" \
-            | sort \
-            | head -n -3 \
-            | cut -d' ' -f2- \
+            --jq '.[] | [.created_at, .tag_name] | @tsv' \
+            | LC_ALL=C sort -r \
+            | tail -n +4 \
+            | cut -f2 \
             | while read -r tag; do
+                [ -n "$tag" ] || continue
+                if ! gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+                  echo "  skip $tag（Release 已不存在）"
+                  continue
+                fi
                 echo "删除旧 Release: $tag"
-                gh release delete "$tag" --repo "$REPO" --cleanup-tag --yes \
-                  || echo "  skip $tag（tag ref 已不存在，仅 Release 对象残留，不影响构建）"
+                if gh release delete "$tag" --repo "$REPO" --yes; then
+                  enc="${tag//\//%2F}"
+                  if gh api -X DELETE "repos/${REPO}/git/refs/tags/${enc}" >/dev/null 2>&1; then
+                    echo "  已删除 Release 与 tag ref: $tag"
+                  else
+                    echo "  已删除 Release；tag ref $tag 不存在或无法删除（无害）"
+                  fi
+                else
+                  echo "::warning::删除 Release 失败: $tag（可能权限不足或 API 限流），下次运行会重试"
+                fi
               done
-          echo "清理完成：每个机型保留最新 3 份"
+          echo "清理完成：仓库内保留最新 3 份 Release"
 
       - name: Summary
         if: always()
         run: |
           {
-            echo "### ZWRT ${DEVICE_LABEL}"
+            echo "### ZWRT ${DEVICE_LABEL} / ${VARIANT} 发布"
             echo ""
-            echo "- 上游: \`${UPSTREAM}@${UPSTREAM_SHA}\`"
-            echo "- 设备: \`${DEVICE}\`"
             echo "- 结果: ${{ job.status }}"
-            echo "- 产物数: ${IMAGE_COUNT:-0}"
             echo "- Release: ${RELEASE_TAG:-（未发布）}"
           } >> "$GITHUB_STEP_SUMMARY"

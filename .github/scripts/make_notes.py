@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""生成 ZWRT Release 说明（单机型：plain + full 两个变体共用同一 Release）。
+"""生成 ZWRT Release 说明（单机型：plain / full 变体共用同一 Release）。
 
 由构建 workflow 的 publish 步骤调用：
-- --meta    本变体构建时写出的 meta JSON（版本信息 + 本变体固件 sha256）
-- --dist    本变体固件目录（out/）
-- --other   另一变体固件目录（reltmp/，从 Release 下载，sha256 现算）
+- --meta    本变体构建时写出的 meta JSON（版本信息）
+- --dist    本变体固件目录（out/，优先级最高，sha256 现算）
+- --other   另一变体固件目录（reltmp/ 或 existing/，从 Release 下载，按文件名补齐缺失项）
 
-两个变体的 publish 步骤都会调用本脚本（无论谁后跑完，notes 都由最后者统一写入），
-版本信息取自 meta JSON，产物与 sha256 覆盖两个变体的全部固件。
+两个变体的 publish 步骤都会调用本脚本。publish 任务按机型加 concurrency 锁串行执行，
+后跑完的一方会把 Release 上已存在的全部资产一并纳入，notes 覆盖两个变体；
+即使只有一个变体成功，notes 也只描述实际存在的变体。
 
 用法：
     python3 .github/scripts/make_notes.py \
@@ -29,6 +30,17 @@ import json
 import sys
 from pathlib import Path
 
+PLUGIN_GROUPS = [
+    "`luci-app-zte-iptv` + `zte-iptv-omcproxy` + `zte-iptv-msd` — ZTE IPTV（二层桥 / fw4 组播代理 / MSD Hub）",
+    "`luci-app-prism` — 轻量透明代理路由 + NPU TUN 直通",
+    "`luci-app-flowproxy` — FlowProxy 流量分流",
+    "`dae` — eBPF 透明代理（内核已启用 BTF）",
+    "`mcfast` — 组播入口 eBPF 快转",
+    "`luci-app-lumen` — 轻量纯 C 边缘网关（DNS/DDNS/ACME/TLS 反代/中继）",
+    "`luci-app-zte-mesh` + `zte-meshd` — 统一 Wi-Fi Mesh / 多 OEM 直接入网 / FTTR 控制器",
+    "`luci-app-zte-audit` + `zte-audit` — NPU 协调 L7 行为审计（QUICv2 数据面 / SQM mark / 流式快照）",
+]
+
 
 def human_size(num: int) -> str:
     units = ["B", "KiB", "MiB", "GiB"]
@@ -48,46 +60,51 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
-def collect_images(args) -> list[dict]:
-    """合并两个变体的固件清单：reltmp 现算 + meta JSON（本变体，优先覆盖同名）。"""
+def scan_dir(directory: Path) -> list[dict]:
+    """扫描目录下的固件文件并现算大小与 sha256。"""
     images: list[dict] = []
+    if not directory.is_dir():
+        return images
+    for p in sorted(directory.iterdir()):
+        if p.is_file() and p.suffix in (".bin", ".itb"):
+            images.append({
+                "name": p.name,
+                "size": p.stat().st_size,
+                "sha256": sha256_of(p),
+            })
+    return images
 
-    other = Path(args.other) if args.other else None
-    if other is not None and other.is_dir():
-        for p in sorted(other.iterdir()):
-            if p.is_file() and p.suffix in (".bin", ".itb"):
-                images.append({
-                    "name": p.name,
-                    "size": p.stat().st_size,
-                    "sha256": sha256_of(p),
-                })
 
-    meta_path = Path(args.meta) if args.meta else None
-    meta = {}
-    if meta_path is not None and meta_path.is_file():
-        try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
-            print(f"[warn] 无法解析 {meta_path}: {exc}", file=sys.stderr)
+def collect_images(dist: Path, other: Path | None, meta: dict) -> list[dict]:
+    """合并固件清单。
 
-    for img in meta.get("images", []):
-        images.append(img)
+    优先级：--dist（本变体刚构建的固件，现算 sha256）> meta JSON 里的 images
+    （仅当 dist 为空时兜底）> --other（Release 上另一变体的旧资产，只补缺失文件名）。
+    同名固件永远以本地刚构建的为准。
+    """
+    images: dict[str, dict] = {}
 
-    # 按文件名去重：同名时以 meta JSON（本变体刚构建的）为准
-    seen: dict[str, dict] = {}
-    for img in images:
-        seen.setdefault(img["name"], img)
-    return [seen[k] for k in sorted(seen)]
+    local = scan_dir(dist)
+    if not local:
+        local = list(meta.get("images", []))
+    for img in local:
+        images[img["name"]] = img
+
+    if other is not None:
+        for img in scan_dir(other):
+            images.setdefault(img["name"], img)
+
+    return [images[k] for k in sorted(images)]
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="生成 ZWRT Release 说明")
     ap.add_argument("--meta", required=True, help="本变体 meta JSON")
-    ap.add_argument("--dist", required=True, help="本变体固件目录")
-    ap.add_argument("--other", default="", help="另一变体固件目录（reltmp）")
+    ap.add_argument("--dist", required=True, help="本变体固件目录（out/）")
+    ap.add_argument("--other", default="", help="另一变体固件目录（reltmp/ 或 existing/）")
     ap.add_argument("--device-label", required=True)
     ap.add_argument("--device", required=True)
-    ap.add_argument("--tag", required=True)
+    ap.add_argument("--tag", required=True, help="Release tag（写入说明表格）")
     ap.add_argument("--upstream", default="fxfall/ZWRT")
     ap.add_argument("--upstream-ref", default="next")
     ap.add_argument("--upstream-sha", default="")
@@ -101,19 +118,34 @@ def main() -> int:
         print(f"[error] 目录不存在: {dist}", file=sys.stderr)
         return 1
 
-    images = collect_images(args)
+    meta_path = Path(args.meta)
+    meta: dict = {}
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            print(f"[warn] 无法解析 {meta_path}: {exc}", file=sys.stderr)
+
+    other = Path(args.other) if args.other else None
+    images = collect_images(dist, other, meta)
     if not images:
         print("[error] 没有找到任何固件", file=sys.stderr)
         return 1
 
-    meta_path = Path(args.meta)
-    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    has_full = any("-full." in i["name"] for i in images)
+    has_plain = any("-full." not in i["name"] for i in images)
+    variant_names: list[str] = []
+    if has_plain:
+        variant_names.append("plain 上游默认版")
+    if has_full:
+        variant_names.append("full 含插件版")
+    variant_desc = " + ".join(variant_names)
 
     zwrt_ver = meta.get("zwrt_version") or "4.0"
     base_ver = meta.get("base_version") or "25.12"
     kernel_ver = meta.get("kernel_version") or "7.3.8"
 
-    assets = "\n".join(f"- `{i['name']}`" for i in images)
+    assets = "\n".join(f"- `{i['name']}`（{human_size(i['size'])}）" for i in images)
     sha_lines = "\n".join(f"{i['sha256']}  {i['name']}" for i in images)
 
     built_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -122,7 +154,7 @@ def main() -> int:
 
     lines: list[str] = []
     lines.append(
-        f"**{args.device_label}** ZWRT 固件（plain 上游默认版 + full 含插件版），"
+        f"**{args.device_label}** ZWRT 固件（{variant_desc}），"
         f"纯编译上游 [`{args.upstream}`](https://github.com/{args.upstream})，未对源码做任何修改。"
     )
     lines.append("")
@@ -134,6 +166,7 @@ def main() -> int:
     )
     lines.append(f"| 版本 | ZWRT {zwrt_ver} · ImmortalWrt {base_ver} · Linux {kernel_ver} |")
     lines.append(f"| 设备 | `{args.device}` |")
+    lines.append(f"| Release | `{args.tag}` |")
     lines.append(f"| 构建时间 | {built_at} |")
     lines.append(f"| 构建 | {run_link} |")
     lines.append("")
@@ -148,19 +181,20 @@ def main() -> int:
     lines.append("")
     lines.append("### 插件信息")
     lines.append("")
-    lines.append("**plain 版**（默认文件名）：上游默认，无额外插件。")
-    lines.append("")
-    lines.append("**full 版**（文件名带 `-full` 后缀）额外编入 8 组插件（12 个包）：")
-    lines.append("")
-    lines.append("- `luci-app-zte-iptv` + `zte-iptv-omcproxy` + `zte-iptv-msd` — ZTE IPTV（二层桥 / fw4 组播代理 / MSD Hub）")
-    lines.append("- `luci-app-prism` — 轻量透明代理路由 + NPU TUN 直通")
-    lines.append("- `luci-app-flowproxy` — FlowProxy 流量分流")
-    lines.append("- `dae` — eBPF 透明代理（内核已启用 BTF）")
-    lines.append("- `mcfast` — 组播入口 eBPF 快转")
-    lines.append("- `luci-app-lumen` — 轻量纯 C 边缘网关（DNS/DDNS/ACME/TLS 反代/中继）")
-    lines.append("- `luci-app-zte-mesh` + `zte-meshd` — 统一 Wi-Fi Mesh / 多 OEM 直接入网 / FTTR 控制器")
-    lines.append("- `luci-app-zte-audit` + `zte-audit` — NPU 协调 L7 行为审计（QUICv2 数据面 / SQM mark / 流式快照）")
-    lines.append("")
+    if has_plain:
+        lines.append("**plain 版**（默认文件名）：上游默认，无额外插件。")
+        lines.append("")
+    if has_full:
+        lines.append("**full 版**（文件名带 `-full` 后缀）额外编入 8 组插件（12 个包）：")
+        lines.append("")
+        lines.extend(f"- {g}" for g in PLUGIN_GROUPS)
+        lines.append("")
+    if not has_plain:
+        lines.append("> 本次 Release 暂未包含 plain 版固件（plain 构建可能尚未完成或失败）。")
+        lines.append("")
+    if not has_full:
+        lines.append("> 本次 Release 暂未包含 full 版固件（full 构建可能尚未完成或失败）。")
+        lines.append("")
     lines.append("### 产物")
     lines.append("")
     lines.append(assets)
