@@ -2,7 +2,7 @@
 
 GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **STAR SG350H**（STAR SG350H / SG351 / SG350 v1.1）固件。
 
-**纯上游编译**：直接克隆上游 `next`（v4.0 分支），不打补丁、不注入 `files/`、不改任何源码，只用 `.config` 三行目标选择。
+**纯上游编译**：直接克隆上游 `next`（v4.0 分支），不打补丁、不注入 `files/`、不改任何源码，仅通过 `.config` 选择目标与软件包。
 
 ## 机型信息
 
@@ -34,7 +34,7 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 - `luci-app-zte-mesh` + `zte-meshd` — 统一 Wi-Fi Mesh / 多 OEM 直接入网 / FTTR 控制器
 - `luci-app-zte-audit` + `zte-audit` — NPU 协调 L7 行为审计（QUICv2 数据面 / SQM mark / 流式快照）
 
-full 版为支持 eBPF 额外启用宿主 LLVM 工具链与内核 `CONFIG_DEBUG_INFO_BTF`；
+full 版为支持 eBPF 额外启用宿主 LLVM 工具链与内核 `CONFIG_KERNEL_DEBUG_INFO_BTF=y`；
 编译后会校验 manifest 中 12 个包全部进镜像、内核 BTF 已落地，缺一即失败。
 
 ## 触发方式
@@ -54,21 +54,21 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链与内核 `CONFIG_DEBUG_
 
 Release 只保留固件文件；Release notes 含版本说明（ZWRT 版本 / ImmortalWrt 基线 / 内核）、插件信息（plain 无额外插件，full 含 8 组共 12 个包）与固件 sha256 校验值（`sha256sums` / manifest / profiles.json 不再作为附件发布）。
 
-产物名带上游短 SHA，例如 `zwrt-SG350H-1a2b3c4`。
+Actions artifact 名为 `zwrt-SG350H-{plain,full}-<上游短 SHA>`，Release tag 为 `zwrt-SG350H-<上游提交日期>-<上游短 SHA>`。
 
 ## 刷机红线
 
 TTL 刷机教程与分区说明见上游 [`docs/README.md`](https://github.com/fxfall/ZWRT/blob/next/docs/README.md)。
-本仓库只负责编译，**不保证**任何机型的刷机安全性；带 Wi-Fi 的 PON 机型在上游仍标注「未实机验证」。
+本仓库只负责编译，**不保证**任何机型的刷机安全性；SG350H 在上游文档中标注已实测（免改 U-Boot 环境变量），其余机型以各自刷机文档为准。
 
 ## 注意
 
 - 免费 runner（2 核 / 14 GB 可用）单次编译约 1–1.5 小时，`timeout-minutes: 355`。
-- `dl/` 目录做了 actions/cache，第二次起编译明显变快。
+- `dl/` 与 `.ccache` 均做了 actions/cache（ccache 上限 2G，plain / full 共享同机型缓存），第二次起编译明显变快；发布阶段会自动清理旧缓存，每个仓库只保留最新 2 份 `dl` + 2 份 `ccache`。
 - 本仓库不保存任何账号密码，属于纯公开构建配置。
 
 ## 补发 Release
 
 若某次构建成功但发布步骤失败/被跳过，用 `Backfill release from artifact` 工作流：
-填入该次 run 的 **run id**（不是 run number）和 tag，runner 会把那次 artifact 直接发成 Release。
+需填写 4 个必填项：该次 run 的 **run id**（不是 run number）、Release tag、机型展示名 `device_label`（如 `SG350H`）、机型代号 `device`（如 `star_sg350h`），runner 会把那次 artifact 直接发成 Release。
 上游 `sha` / 版本号优先取自产物里的 meta JSON；若目标 Release 已存在，会先拉取其现有资产再重写 notes，不会丢掉另一变体的记录（发布锁与常规构建共用，避免并发写）。
