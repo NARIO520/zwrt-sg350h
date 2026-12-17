@@ -207,7 +207,8 @@ jobs:
           CONFIG_TARGET_zte=y
           CONFIG_TARGET_zte_zx279133=y
           CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y
-          # full 版不发布 initramfs.itb，关闭 INITRAMFS 节省构建时间（plain 版保留）
+          # full 版不生成 initramfs.itb（仅 plain 版生成）；该 symbol 在本 target 默认 y，必须显式关闭
+          # CONFIG_TARGET_ROOTFS_INITRAMFS is not set
 
           # DEVEL 用来让 BPF_TOOLCHAIN 这个 choice 的 prompt 显形，否则会被强制回默认
           # 的「源码编译 LLVM」（USE_LLVM_BUILD），多花一小时且吃磁盘
@@ -267,6 +268,12 @@ jobs:
             if grep -qx 'CONFIG_USE_LLVM_BUILD=y' .config; then
               echo "BAD  回退到源码编译 LLVM（CONFIG_USE_LLVM_BUILD=y）"
               FAIL=1
+            fi
+            if grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config; then
+              echo "BAD  CONFIG_TARGET_ROOTFS_INITRAMFS=y（full 版不应生成 initramfs.itb）"
+              FAIL=1
+            else
+              echo "OK   CONFIG_TARGET_ROOTFS_INITRAMFS 未启用（不生成 initramfs.itb）"
             fi
             return $FAIL
           }
