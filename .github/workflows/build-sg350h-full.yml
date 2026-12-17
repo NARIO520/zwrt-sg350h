@@ -336,7 +336,7 @@ jobs:
             exit 1
           fi
 
-          man=$(find bin/targets -name '*.manifest' | head -1)
+          man=$(find bin/targets -type f -name '*.manifest' ! -path '*/packages/*' | head -1)
           echo "manifest: $man"
           if [ -z "$man" ]; then
             echo "::error::未找到镜像 manifest，无法校验插件是否进镜像"
