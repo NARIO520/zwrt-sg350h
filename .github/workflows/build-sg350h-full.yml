@@ -32,6 +32,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: build-sg350h-full
@@ -43,6 +44,11 @@ env:
   VARIANT: full
   UPSTREAM: fxfall/ZWRT
   UPSTREAM_REF: next
+  # ccache 编译缓存（参见 fxfall/ZWRT#269）
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: file_macro,locale,time_macros
+  CCACHE_MAXSIZE: 2G
+  CCACHE_DIR: ${{ github.workspace }}/ZWRT/.ccache
 
 jobs:
   build:
@@ -97,7 +103,7 @@ jobs:
             python3-setuptools rsync unzip zlib1g-dev file wget curl \
             ca-certificates subversion libelf-dev swig time patch \
             autoconf automake autopoint bzip2 libtool pkg-config libzstd-dev \
-            cpio device-tree-compiler lzma xz-utils
+            cpio device-tree-compiler lzma xz-utils ccache
           echo "--- host LLVM 版本检查（eBPF 需要 clang>=12 及 llc/opt/llvm-dis/llvm-strip）"
           clang --version | head -1
           for t in clang llc opt llvm-dis llvm-strip; do
@@ -197,6 +203,14 @@ jobs:
           restore-keys: |
             zwrt-dl-${{ env.DEVICE }}-${{ env.VARIANT }}-
             zwrt-dl-${{ env.DEVICE }}-
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ZWRT/.ccache
+          key: zwrt-ccache-${{ env.DEVICE }}-${{ github.run_id }}
+          restore-keys: |
+            zwrt-ccache-${{ env.DEVICE }}-
+
 
       - name: Configure ${{ env.DEVICE_LABEL }} + plugins
         working-directory: ZWRT
@@ -213,6 +227,7 @@ jobs:
           # DEVEL 用来让 BPF_TOOLCHAIN 这个 choice 的 prompt 显形，否则会被强制回默认
           # 的「源码编译 LLVM」（USE_LLVM_BUILD），多花一小时且吃磁盘
           CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
 
           # dae 的 eBPF 程序需要内核 BTF；DEBUG_INFO_REDUCED 必须关掉，否则 BTF 生不出来
@@ -239,7 +254,7 @@ jobs:
 
           check() {
             echo "--- 关键符号"
-            grep -E '^CONFIG_(TARGET_zte|DEVEL|BPF_TOOLCHAIN|HAS_BPF|NEED_BPF|USE_LLVM|KERNEL_DEBUG_INFO|KERNEL_BPF_EVENTS)' .config | sort
+            grep -E '^CONFIG_(TARGET_zte|DEVEL|CCACHE|BPF_TOOLCHAIN|HAS_BPF|NEED_BPF|USE_LLVM|KERNEL_DEBUG_INFO|KERNEL_BPF_EVENTS)' .config | sort
             echo "--- 逐个校验"
             FAIL=0
             for sym in \
@@ -256,6 +271,7 @@ jobs:
               CONFIG_PACKAGE_luci-app-zte-audit \
               CONFIG_PACKAGE_zte-audit \
               CONFIG_BPF_TOOLCHAIN_HOST \
+              CONFIG_CCACHE \
               CONFIG_KERNEL_DEBUG_INFO_BTF
             do
               if grep -qx "${sym}=y" .config; then
@@ -316,7 +332,10 @@ jobs:
         working-directory: ZWRT
         run: |
           set -o pipefail
+          ccache -z || true
           make -j"$(nproc)" 2>&1 | tee build.log
+          echo "===== ccache 命中率统计 ====="
+          ccache -s || true
           df -h /
 
       - name: Verify kernel BTF and image packages
@@ -462,6 +481,54 @@ jobs:
     steps:
       - name: Checkout build repo (make_notes.py 等仓库内脚本依赖此步骤)
         uses: actions/checkout@v4
+
+      - name: Prune old caches (保留最新 2 份 dl + 2 份 ccache)
+        # 缓存配额每仓库 10GB；清理旧条目避免 LRU 随机淘汰掉刚生成的有效缓存
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - "$REPO" <<'PY'
+          import json, os, sys, urllib.request
+
+          repo = sys.argv[1]
+          token = os.environ["GH_TOKEN"]
+          base = f"https://api.github.com/repos/{repo}"
+
+          def req(url, method="GET"):
+              r = urllib.request.Request(url, method=method, headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              })
+              with urllib.request.urlopen(r, timeout=30) as resp:
+                  body = resp.read().decode()
+              return json.loads(body) if body else None
+
+          caches = req(f"{base}/actions/caches?per_page=100")["actions_caches"]
+          groups = {"zwrt-dl-": [], "zwrt-ccache-": []}
+          for c in caches:
+              for prefix in groups:
+                  if c["key"].startswith(prefix):
+                      groups[prefix].append(c)
+                      break
+          deleted = kept = 0
+          for prefix, items in groups.items():
+              items.sort(key=lambda c: c["created_at"], reverse=True)
+              keep = {c["id"] for c in items[:2]}
+              for c in items:
+                  if c["id"] in keep:
+                      kept += 1
+                      continue
+                  try:
+                      req(f"{base}/actions/caches/{c['id']}", method="DELETE")
+                      print(f"deleted {c['key']} ({c['size_in_bytes'] / 1048576:.0f} MB)")
+                      deleted += 1
+                  except Exception as e:
+                      print(f"skip {c['key']}: {e}")
+          print(f"cache prune done: kept={kept} deleted={deleted}")
+          PY
 
       - name: Download firmware artifact
         uses: actions/download-artifact@v4
