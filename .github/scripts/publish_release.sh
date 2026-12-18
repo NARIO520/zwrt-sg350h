@@ -2,14 +2,24 @@
 # 把一个变体的 zip 发布到 Release（同机型多变体共用同一 Release）。
 # 需要 env：GH_TOKEN, REPO, DEVICE, DEVICE_LABEL, VARIANT, UPSTREAM_SHA, TAG_DATE,
 #           CUSTOM_TAG(可空), UPSTREAM, UPSTREAM_REF, RUN_URL, RUN_NUMBER,
-#           RELEASE_TITLE_SUFFIX(可空，如 " full + mwan3")
+#           TAG_PREFIX(可空，默认 zwrt-<DEVICE_LABEL>), RELEASE_TITLE(可空，默认 ZWRT (<DEVICE_LABEL>))
 set -euo pipefail
+
+TAG_PREFIX="${TAG_PREFIX:-zwrt-${DEVICE_LABEL}}"
+RELEASE_TITLE="${RELEASE_TITLE:-ZWRT (${DEVICE_LABEL})}"
 
 TAG="${CUSTOM_TAG:-}"
 if [ -z "$TAG" ]; then
-  TAG="zwrt-${DEVICE_LABEL}-${TAG_DATE}-${UPSTREAM_SHA}"
+  TAG="${TAG_PREFIX}-${TAG_DATE}-${UPSTREAM_SHA}"
 fi
 echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+# 标题里省略 tag 前缀，例如 zwrt-SG350H-20261217-7ed52d7 → 20261217-7ed52d7
+if [ -n "$TAG_PREFIX" ] && [[ "$TAG" == "${TAG_PREFIX}-"* ]]; then
+  SHORT_TAG="${TAG#"${TAG_PREFIX}-"}"
+else
+  SHORT_TAG="$TAG"
+fi
 
 # Release 只上传压缩包：每个变体一个 zip（内含固件、manifest、profiles.json、sha256sums）
 FW=$(find out -maxdepth 1 -type f -name '*.zip' | sort)
@@ -19,7 +29,7 @@ if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
   echo "release $TAG 已存在（另一变体或上次构建已发布），走合并路径"
   gh release upload "$TAG" $FW --repo "$REPO" --clobber
 elif gh release create "$TAG" $FW --repo "$REPO" \
-  --title "ZWRT ${DEVICE_LABEL}${RELEASE_TITLE_SUFFIX:-} ${TAG}" \
+  --title "${RELEASE_TITLE} ${SHORT_TAG}" \
   --target main \
   --latest; then
   echo "release $TAG 已创建"
