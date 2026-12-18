@@ -43,7 +43,7 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链与内核 `CONFIG_KERNEL
 - 编译成功后**自动发布到 Releases**（tag 见上表），同名 tag 重复构建会覆盖资产
 - `tag` 输入可选：留空自动生成（日期取上游 commit 的 UTC 日期，plain / full 无论如何排队都得到同一个 tag），填了则用你的 tag
 - 修改 `.md` 或工作流文件本身不会触发构建
-- plain 与 full 的**发布阶段共享并发锁串行执行**：先完成的一方先建 Release，后完成的一方在锁内下载 Release 现有资产、合并生成 notes 再写回，避免互相覆盖；只保留最新 **3 份** Release（按 Release 实际创建时间清理，自定义 tag 的 Release 也计入）
+- plain 与 full 的**发布阶段共享并发锁串行执行**：先完成的一方先建 Release，后完成的一方在锁内下载 Release 现有资产、合并生成 notes 再写回，避免互相覆盖；只保留最新 **3 份** Release（按 Release 实际发布时间清理，自定义 tag 的 Release 也计入）
 
 ## 产物
 
