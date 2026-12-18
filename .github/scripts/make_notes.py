@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""生成 ZWRT Release 说明（单机型：plain / full 变体共用同一 Release）。
+"""生成 ZWRT Release 说明（单机型：plain / audit / full 变体共用同一 Release）。
 
 由构建 workflow 的 publish 步骤调用：
 - --meta    本变体构建时写出的 meta JSON（版本信息）
 - --dist    本变体固件目录（out/，优先级最高，sha256 现算）
-- --other   另一变体固件目录（reltmp/ 或 existing/，从 Release 下载，按文件名补齐缺失项）
+- --other   其它变体固件目录（reltmp/ 或 existing/，从 Release 下载，按文件名补齐缺失项）
 
-两个变体的 publish 步骤都会调用本脚本。publish 任务按机型加 concurrency 锁串行执行，
-后跑完的一方会把 Release 上已存在的全部资产一并纳入，notes 覆盖两个变体；
-即使只有一个变体成功，notes 也只描述实际存在的变体。
+各变体的 publish 步骤都会调用本脚本。publish 任务按机型加 concurrency 锁串行执行，
+后跑完的一方会把 Release 上已存在的全部资产一并纳入，notes 覆盖全部变体；
+即使只有部分变体成功，notes 也只描述实际存在的变体。
 
 用法：
     python3 .github/scripts/make_notes.py \
@@ -167,10 +167,13 @@ def main() -> int:
 
     variants = {classify(i["name"]) for i in images}
     has_full = "full" in variants
+    has_audit = "audit" in variants
     has_plain = "plain" in variants
     variant_names: list[str] = []
     if has_plain:
         variant_names.append("plain 上游默认版")
+    if has_audit:
+        variant_names.append("audit 审计增强版")
     if has_full:
         variant_names.append("full 含插件版")
     variant_desc = " + ".join(variant_names)
@@ -215,12 +218,17 @@ def main() -> int:
         "`nf_flow_table → fnoffload → npu` 三层硬件加速、ZFP 四分区微码、zte-core 7 包解耦）"
     )
     lines.append(f"- 基线：ImmortalWrt `openwrt-{base_ver}`，内核 Linux {kernel_ver}")
-    lines.append("- 源码零改动：仅选择机型（plain）或追加插件（full）")
+    lines.append("- 源码零改动：仅选择机型（plain）或追加插件（audit 2 个包 / full 12 个包）")
     lines.append("")
     lines.append("### 插件信息")
     lines.append("")
     if has_plain:
         lines.append("**plain 版**（默认文件名）：上游默认，无额外插件。")
+        lines.append("")
+    if has_audit:
+        lines.append("**audit 版**（文件名带 `-audit` 后缀）：在 plain 版基础上仅追加审计插件（2 个包）：")
+        lines.append("")
+        lines.append(f"- {PLUGIN_GROUPS[-1]}")
         lines.append("")
     if has_full:
         lines.append("**full 版**（文件名带 `-full` 后缀）额外编入 8 组插件（12 个包）：")
@@ -230,6 +238,9 @@ def main() -> int:
     if not has_plain:
         lines.append("> 本次 Release 暂未包含 plain 版固件（plain 构建可能尚未完成或失败）。")
         lines.append("")
+    if not has_audit:
+        lines.append("> 本次 Release 暂未包含 audit 版固件（audit 构建可能尚未完成或失败）。")
+        lines.append("")
     if not has_full:
         lines.append("> 本次 Release 暂未包含 full 版固件（full 构建可能尚未完成或失败）。")
         lines.append("")
@@ -238,7 +249,7 @@ def main() -> int:
     lines.append(assets)
     lines.append("")
     lines.append('每个版本（变体）打成一个压缩包，内含固件、`manifest`、`profiles.json` 与 `sha256sums`；解压后可在该目录执行 `sha256sum -c sha256sums` 校验。')
-    lines.append("`*sysupgrade.bin` 用于网页升级，`*initramfs.itb` 用于 TTL/TFTP 内存引导救砖（仅 plain 版提供）。")
+    lines.append("`*sysupgrade.bin` 用于网页升级，`*initramfs.itb` 用于 TTL/TFTP 内存引导救砖（仅 plain 版提供，audit / full 版不含）。")
     lines.append("")
     lines.append("### 压缩包校验（sha256）")
     lines.append("")
