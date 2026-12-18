@@ -125,7 +125,11 @@ jobs:
 
       - name: Create or update release
         run: |
-          FW=$(find out -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) | sort)
+          # 优先上传压缩包（新产物）；旧 artifact 没有 zip 时退回散装固件
+          FW=$(find out -maxdepth 1 -type f -name '*.zip' | sort)
+          if [ -z "$FW" ]; then
+            FW=$(find out -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) | sort)
+          fi
 
           # 若 Release 已存在（例如 plain 已发布），先把现有资产拉到 existing/ 作为
           # 另一变体的兜底清单；同名资产仍以本地产物为准（make_notes.py 优先级：dist > other）

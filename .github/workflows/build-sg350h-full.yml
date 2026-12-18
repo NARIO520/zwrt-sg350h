@@ -377,23 +377,28 @@ jobs:
         run: |
           mkdir -p ../out
           find bin/targets -type f -print | sort
-          # full 版不打包 initramfs itb 救砖镜像（plain 版保留）；Release 只保留固件
+          # 收集 sysupgrade 固件（full 版不打包 initramfs.itb）与 manifest、profiles.json（sha256sums 在打包步骤重新生成）
           find bin/targets -type f -name '*sysupgrade*' \
             -exec cp -v {} ../out/ \;
-          # 与 plain 版共用同一 Release：文件名全部加 -full 后缀避免重名冲突
-          cd ../out
-          for f in *; do
-            base="${f%.*}"; ext="${f##*.}"
-            if [ "$base" = "$f" ]; then
-              mv "$f" "${f}-full"
-            else
-              mv "$f" "${base}-full.${ext}"
-            fi
-          done
-          # 注意：不要在这里 cd .. —— cd ../out 后 CWD 是 out/，../out 仍解析到
-          # 同一目录；多余 cd .. 会跳出工作区，使 ../out 指向工作区外而失败
+          # 与 plain 版共用同一 Release：固件文件名全部加 -full 后缀避免重名冲突
+          (
+            cd ../out
+            for f in *; do
+              base="${f%.*}"; ext="${f##*.}"
+              if [ "$base" = "$f" ]; then
+                mv "$f" "${f}-full"
+              else
+                mv "$f" "${base}-full.${ext}"
+              fi
+            done
+          )
+          # 收集镜像 manifest（排除 packages/ 下的 Packages.manifest）与 profiles.json
+          MAN=$(find bin/targets -type f -name '*.manifest' ! -path '*/packages/*' | head -1)
+          test -n "$MAN" || { echo "::error::未找到镜像 manifest"; exit 1; }
+          PROF=$(find bin/targets -type f -name 'profiles.json' ! -path '*/packages/*' | head -1)
+          test -n "$PROF" || { echo "::error::未找到 profiles.json"; exit 1; }
+          cp -v "$MAN" "$PROF" ../out/
           ls -lh ../out
-          du -sh ../out
           echo "IMAGE_COUNT=$(find ../out -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) | wc -l)" >> "$GITHUB_ENV"
 
       - name: Write build metadata
@@ -434,6 +439,50 @@ jobs:
           print(f"wrote {out}: {len(images)} image(s)")
           PY
           cat "../out/meta-${DEVICE}-${VARIANT}.json"
+
+      - name: Package firmware archive
+        working-directory: ZWRT
+        run: |
+          # 把固件与 manifest、profiles.json、sha256sums 打成一个压缩包（每个变体一个 zip）
+          python3 - <<'PY'
+          import glob, hashlib, os, zipfile
+
+          out = "../out"
+          files = sorted(
+              p for p in glob.glob(os.path.join(out, "*"))
+              if os.path.isfile(p) and (
+                  p.endswith((".bin", ".itb", ".manifest"))
+                  or os.path.basename(p) == "profiles.json"
+              )
+          )
+          ups = [p for p in files if p.endswith(".bin") and "sysupgrade" in os.path.basename(p)]
+          if not ups:
+              raise SystemExit("error: 未找到 sysupgrade 固件")
+          # 按最终文件名重新生成 sha256sums（full / audit 固件已加后缀，原 sha256sums 对不上）
+          sums = []
+          for p in files:
+              h = hashlib.sha256()
+              with open(p, "rb") as fh:
+                  for chunk in iter(lambda: fh.read(1 << 20), b""):
+                      h.update(chunk)
+              sums.append(f"{h.hexdigest()}  {os.path.basename(p)}")
+          sums_path = os.path.join(out, "sha256sums")
+          with open(sums_path, "w", encoding="utf-8") as fh:
+              fh.write("\n".join(sums) + "\n")
+          files.append(sums_path)
+
+          zip_name = os.path.basename(ups[0])[:-4] + ".zip"
+          zip_path = os.path.join(out, zip_name)
+          if os.path.exists(zip_path):
+              os.remove(zip_path)
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for p in files:
+                  zf.write(p, arcname=os.path.basename(p))
+          print(f"created {zip_name}: {os.path.getsize(zip_path)} bytes")
+          with zipfile.ZipFile(zip_path) as zf:
+              for info in zf.infolist():
+                  print(f"  {info.filename}  {info.file_size} bytes")
+          PY
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
@@ -550,8 +599,9 @@ jobs:
           fi
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
 
-          # 只上传 .bin/.itb（排除 meta JSON）
-          FW=$(find out -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) | sort)
+          # Release 只上传压缩包：每个变体一个 zip（内含固件、manifest、profiles.json、sha256sums）
+          FW=$(find out -maxdepth 1 -type f -name '*.zip' | sort)
+          test -n "$FW" || { echo "::error::未找到固件压缩包"; exit 1; }
 
           # plain 与 full 共用同一 Release：先把固件 upload --clobber 到位，
           # 再把 Release 上的全部资产下载回来生成 notes（另一变体已在串行锁内写完）。

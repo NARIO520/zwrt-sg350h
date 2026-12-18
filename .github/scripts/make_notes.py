@@ -28,6 +28,7 @@ import datetime as dt
 import hashlib
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 PLUGIN_GROUPS = [
@@ -61,9 +62,28 @@ def sha256_of(path: Path) -> str:
 
 
 def scan_dir(directory: Path) -> list[dict]:
-    """扫描目录下的固件文件并现算大小与 sha256。"""
+    """扫描目录下的产物并现算大小与 sha256。
+
+    优先识别压缩包（每个变体一个 zip）；目录里没有 zip 时退回散装固件（兼容旧 Release）。
+    """
     images: list[dict] = []
     if not directory.is_dir():
+        return images
+    zips = sorted(p for p in directory.iterdir() if p.is_file() and p.suffix == ".zip")
+    if zips:
+        for p in zips:
+            contents: list[str] = []
+            try:
+                with zipfile.ZipFile(p) as zf:
+                    contents = sorted(zf.namelist())
+            except zipfile.BadZipFile:
+                pass
+            images.append({
+                "name": p.name,
+                "size": p.stat().st_size,
+                "sha256": sha256_of(p),
+                "contents": contents,
+            })
         return images
     for p in sorted(directory.iterdir()):
         if p.is_file() and p.suffix in (".bin", ".itb"):
@@ -145,7 +165,11 @@ def main() -> int:
     base_ver = meta.get("base_version") or "25.12"
     kernel_ver = meta.get("kernel_version") or "7.3.8"
 
-    assets = "\n".join(f"- `{i['name']}`（{human_size(i['size'])}）" for i in images)
+    assets = "\n".join(
+        f"- `{i['name']}`（{human_size(i['size'])}）"
+        + ("\n  - 内含：" + "、".join(f"`{c}`" for c in i["contents"]) if i.get("contents") else "")
+        for i in images
+    )
     sha_lines = "\n".join(f"{i['sha256']}  {i['name']}" for i in images)
 
     built_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -199,9 +223,10 @@ def main() -> int:
     lines.append("")
     lines.append(assets)
     lines.append("")
+    lines.append('每个版本（变体）打成一个压缩包，内含固件、`manifest`、`profiles.json` 与 `sha256sums`；解压后可在该目录执行 `sha256sum -c sha256sums` 校验。')
     lines.append("`*sysupgrade.bin` 用于网页升级，`*initramfs.itb` 用于 TTL/TFTP 内存引导救砖（仅 plain 版提供）。")
     lines.append("")
-    lines.append("### 固件校验（sha256）")
+    lines.append("### 压缩包校验（sha256）")
     lines.append("")
     lines.append("```bash")
     lines.append(sha_lines)
@@ -220,7 +245,7 @@ def main() -> int:
 
     out = Path(args.output)
     out.write_text("\n".join(lines), encoding="utf-8")
-    print(f"[ok] 写入 {out}（{len(images)} 个固件）")
+    print(f"[ok] 写入 {out}（{len(images)} 个产物）")
     return 0
 
 

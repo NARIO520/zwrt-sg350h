@@ -47,12 +47,13 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链与内核 `CONFIG_KERNEL
 
 ## 产物
 
-同时出现在 **Releases** 和 Actions artifact（保留 30 天）里：
+同时出现在 **Releases** 和 Actions artifact（保留 30 天）里，**每个变体一个压缩包（`*.zip`）**：
 
-- `*squashfs-sysupgrade.bin` — 网页升级（保留配置刷写）；full 版同名加 `-full` 后缀
-- `*initramfs.itb` — 内存引导（TTL / TFTP 救砖用，**仅 plain 版提供**）
+- `*squashfs-sysupgrade.zip` / `*squashfs-sysupgrade-full.zip` — 网页升级（保留配置刷写）；full 版带 `-full` 后缀
+  - 压缩包内含：`*squashfs-sysupgrade*.bin`、`*initramfs.itb`（**仅 plain 版提供**）、`*.manifest`、`profiles.json`、`sha256sums`
+- 解压后在该目录执行 `sha256sum -c sha256sums` 即可校验固件、manifest 与 profiles.json（`sha256sums` 按最终文件名重新生成）
 
-Release 只保留固件文件；Release notes 含版本说明（ZWRT 版本 / ImmortalWrt 基线 / 内核）、插件信息（plain 无额外插件，full 含 8 组共 12 个包）与固件 sha256 校验值（`sha256sums` / manifest / profiles.json 不再作为附件发布）。
+Release notes 含版本说明（ZWRT 版本 / ImmortalWrt 基线 / 内核）、插件信息（plain 无额外插件，full 含 8 组共 12 个包）与压缩包 sha256 校验值。
 
 Actions artifact 名为 `zwrt-SG350H-{plain,full}-<上游短 SHA>`，Release tag 为 `zwrt-SG350H-<上游提交日期>-<上游短 SHA>`。
 
