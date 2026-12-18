@@ -51,7 +51,10 @@ jobs:
           mkdir -p out
           gh run download "$RUN_ID" --repo "$REPO" --dir raw
           find raw -type f -print
-          find raw -type f -exec cp -v {} out/ \;
+          # 只取发布需要的产物，避免把 build-log 等其它 artifact 平铺混进来（同名互相覆盖）
+          find raw -type f \( -name '*.zip' -o -name '*.bin' -o -name '*.itb' \
+            -o -name '*.manifest' -o -name 'profiles.json' -o -name 'meta-*.json' \) \
+            -exec cp -v {} out/ \;
           ls -lh out
           test -n "$(ls -A out)" || { echo "::error::没有取到产物"; exit 1; }
 
@@ -61,7 +64,12 @@ jobs:
             [ -f "$f" ] || continue
             echo "== $(basename "$f")  $(du -h "$f" | cut -f1)"
           done
-          if ls out/*.bin >/dev/null 2>&1; then
+          if ls out/*.zip >/dev/null 2>&1; then
+            up=$(ls out/*sysupgrade*.zip 2>/dev/null | head -1 || true)
+            if [ -n "$up" ]; then
+              echo "sysupgrade: $(basename "$up")"
+            fi
+          elif ls out/*.bin >/dev/null 2>&1; then
             up=$(ls out/*sysupgrade*.bin 2>/dev/null | head -1 || true)
             if [ -n "$up" ]; then
               echo "sysupgrade: $(basename "$up")"
@@ -159,3 +167,6 @@ jobs:
               --title "ZWRT ${DEVICE_LABEL} ${TAG}" --notes "$NOTES" --target main --latest
           fi
           echo "https://github.com/${REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep newest 3 releases
+        run: bash .github/scripts/prune_releases.sh
