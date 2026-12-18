@@ -189,7 +189,7 @@ def main() -> int:
     )
     sha_lines = "\n".join(f"{i['sha256']}  {i['name']}" for i in images)
 
-    built_at = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    built_at = dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).strftime("%Y-%m-%d %H:%M 北京时间")
     run_label = f"run #{args.run_number}" if args.run_number else "本次构建"
     run_link = f"[{run_label}]({args.run_url})" if args.run_url else run_label
 
