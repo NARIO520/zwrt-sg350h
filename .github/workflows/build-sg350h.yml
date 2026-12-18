@@ -181,8 +181,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ZWRT/dl
-          key: zwrt-dl-${{ env.DEVICE }}-${{ github.run_id }}
+          key: zwrt-dl-${{ env.DEVICE }}-${{ env.VARIANT }}-${{ github.run_id }}
           restore-keys: |
+            zwrt-dl-${{ env.DEVICE }}-${{ env.VARIANT }}-
             zwrt-dl-${{ env.DEVICE }}-
       - name: Restore ccache
         uses: actions/cache@v4
@@ -243,45 +244,6 @@ jobs:
           ls -lh ../out
           echo "IMAGE_COUNT=$(find ../out -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' \) | wc -l)" >> "$GITHUB_ENV"
 
-      - name: Write build metadata
-        working-directory: ZWRT
-        run: |
-          # 记录本次构建的版本信息与固件 sha256（meta 仅进 artifact，不进 Release）
-          python3 - "$DEVICE" "$VARIANT" <<'PY'
-          import glob, hashlib, json, os, sys
-
-          device, variant = sys.argv[1], sys.argv[2]
-          images = []
-          for p in sorted(glob.glob(os.path.join("../out", "*"))):
-              if not os.path.isfile(p) or not p.endswith((".bin", ".itb")):
-                  continue
-              h = hashlib.sha256()
-              with open(p, "rb") as fh:
-                  for chunk in iter(lambda: fh.read(1 << 20), b""):
-                      h.update(chunk)
-              images.append({
-                  "name": os.path.basename(p),
-                  "size": os.path.getsize(p),
-                  "sha256": h.hexdigest(),
-              })
-          meta = {
-              "device": device,
-              "variant": variant,
-              "upstream": os.environ["UPSTREAM"],
-              "upstream_ref": os.environ["UPSTREAM_REF"],
-              "upstream_sha": os.environ["UPSTREAM_SHA"],
-              "zwrt_version": os.environ.get("ZWRT_VER", ""),
-              "base_version": os.environ.get("BASE_VER", ""),
-              "kernel_version": os.environ.get("KERNEL_VER", ""),
-              "images": images,
-          }
-          out = os.path.join("../out", f"meta-{device}-{variant}.json")
-          with open(out, "w", encoding="utf-8") as fh:
-              json.dump(meta, fh, indent=2, ensure_ascii=False)
-          print(f"wrote {out}: {len(images)} image(s)")
-          PY
-          cat "../out/meta-${DEVICE}-${VARIANT}.json"
-
       - name: Package firmware archive
         working-directory: ZWRT
         run: |
@@ -325,6 +287,45 @@ jobs:
               for info in zf.infolist():
                   print(f"  {info.filename}  {info.file_size} bytes")
           PY
+
+      - name: Write build metadata
+        working-directory: ZWRT
+        run: |
+          # 记录本次构建的版本信息与压缩包 sha256（meta 仅进 artifact，不进 Release）
+          python3 - "$DEVICE" "$VARIANT" <<'PY'
+          import glob, hashlib, json, os, sys
+
+          device, variant = sys.argv[1], sys.argv[2]
+          images = []
+          for p in sorted(glob.glob(os.path.join("../out", "*"))):
+              if not os.path.isfile(p) or not p.endswith(".zip"):
+                  continue
+              h = hashlib.sha256()
+              with open(p, "rb") as fh:
+                  for chunk in iter(lambda: fh.read(1 << 20), b""):
+                      h.update(chunk)
+              images.append({
+                  "name": os.path.basename(p),
+                  "size": os.path.getsize(p),
+                  "sha256": h.hexdigest(),
+              })
+          meta = {
+              "device": device,
+              "variant": variant,
+              "upstream": os.environ["UPSTREAM"],
+              "upstream_ref": os.environ["UPSTREAM_REF"],
+              "upstream_sha": os.environ["UPSTREAM_SHA"],
+              "zwrt_version": os.environ.get("ZWRT_VER", ""),
+              "base_version": os.environ.get("BASE_VER", ""),
+              "kernel_version": os.environ.get("KERNEL_VER", ""),
+              "images": images,
+          }
+          out = os.path.join("../out", f"meta-{device}-{variant}.json")
+          with open(out, "w", encoding="utf-8") as fh:
+              json.dump(meta, fh, indent=2, ensure_ascii=False)
+          print(f"wrote {out}: {len(images)} image(s)")
+          PY
+          cat "../out/meta-${DEVICE}-${VARIANT}.json"
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
@@ -372,15 +373,16 @@ jobs:
       - name: Checkout build repo (make_notes.py 等仓库内脚本依赖此步骤)
         uses: actions/checkout@v4
 
-      - name: Prune old caches (保留最新 2 份 dl + 2 份 ccache)
-        # 缓存配额每仓库 10GB；清理旧条目避免 LRU 随机淘汰掉刚生成的有效缓存
+      - name: Prune old caches (按分组各保留最新 1 份)
+        # 缓存配额每仓库 10GB：dl 按「机型+变体」、ccache 按「机型」分组，每组只留最新 1 份，
+        # 避免旧条目挤占配额，也避免同机型多变体之间互相淘汰刚热的缓存
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
           python3 - "$REPO" <<'PY'
-          import json, os, sys, urllib.request
+          import json, os, re, sys, urllib.request
 
           repo = sys.argv[1]
           token = os.environ["GH_TOKEN"]
@@ -396,19 +398,29 @@ jobs:
                   body = resp.read().decode()
               return json.loads(body) if body else None
 
-          caches = req(f"{base}/actions/caches?per_page=100")["actions_caches"]
-          groups = {"zwrt-dl-": [], "zwrt-ccache-": []}
+          caches = []
+          page = 1
+          while True:
+              data = req(f"{base}/actions/caches?per_page=100&page={page}")
+              items = data.get("actions_caches", [])
+              caches.extend(items)
+              if len(items) < 100 or len(caches) >= data.get("total_count", 0):
+                  break
+              page += 1
+
+          groups = {}
           for c in caches:
-              for prefix in groups:
-                  if c["key"].startswith(prefix):
-                      groups[prefix].append(c)
-                      break
+              if not c["key"].startswith(("zwrt-dl-", "zwrt-ccache-")):
+                  continue
+              # 去掉末尾 run_id 作为分组键：dl 为 <机型>-<变体>，ccache 为 <机型>
+              group = re.sub(r"-\d+$", "", c["key"])
+              groups.setdefault(group, []).append(c)
           deleted = kept = 0
-          for prefix, items in groups.items():
+          for group, items in groups.items():
               items.sort(key=lambda c: c["created_at"], reverse=True)
-              keep = {c["id"] for c in items[:2]}
+              keep = items[0]["id"]
               for c in items:
-                  if c["id"] in keep:
+                  if c["id"] == keep:
                       kept += 1
                       continue
                   try:
@@ -457,6 +469,28 @@ jobs:
             echo "::warning::create 失败（可能已由另一变体创建），转合并路径"
             gh release upload "$TAG" $FW --repo "$REPO" --clobber
           fi
+
+          # 清理同一 Release 上本变体的旧散装附件（历史流程发布的 .bin/.itb），避免与 zip 并存
+          # 只删当前变体：plain 无后缀，其余按 -<VARIANT> 后缀匹配，其它变体资产不动
+          while read -r asset; do
+            [ -n "$asset" ] || continue
+            case "$asset" in
+              *.bin|*.itb) ;;
+              *) continue ;;
+            esac
+            if [ "$VARIANT" = "plain" ]; then
+              case "$asset" in
+                *-full.*|*-full-mwan3.*|*-audit.*) continue ;;
+              esac
+            else
+              case "$asset" in
+                *-$VARIANT.*) ;;
+                *) continue ;;
+              esac
+            fi
+            echo "删除本变体旧散装附件: $asset"
+            gh release delete-asset "$TAG" "$asset" --repo "$REPO" --yes
+          done <<< "$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')"
 
           # 从 Release 拉回全部资产（自己 + 另一变体），notes 按真实资产生成
           mkdir -p reltmp

@@ -61,6 +61,19 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
+def classify(name: str) -> str:
+    """按文件名后缀判断变体（zip / bin / itb 通用）。"""
+    stem = name
+    for ext in (".zip", ".bin", ".itb"):
+        if stem.endswith(ext):
+            stem = stem[: -len(ext)]
+            break
+    for suffix, variant in (("-full-mwan3", "full-mwan3"), ("-full", "full"), ("-audit", "audit")):
+        if stem.endswith(suffix):
+            return variant
+    return "plain"
+
+
 def scan_dir(directory: Path) -> list[dict]:
     """扫描目录下的产物并现算大小与 sha256。
 
@@ -152,8 +165,9 @@ def main() -> int:
         print("[error] 没有找到任何固件", file=sys.stderr)
         return 1
 
-    has_full = any("-full." in i["name"] for i in images)
-    has_plain = any("-full." not in i["name"] for i in images)
+    variants = {classify(i["name"]) for i in images}
+    has_full = "full" in variants
+    has_plain = "plain" in variants
     variant_names: list[str] = []
     if has_plain:
         variant_names.append("plain 上游默认版")

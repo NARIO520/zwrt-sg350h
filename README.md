@@ -65,7 +65,7 @@ TTL 刷机教程与分区说明见上游 [`docs/README.md`](https://github.com/f
 ## 注意
 
 - 免费 runner（2 核 / 14 GB 可用）单次编译约 1–1.5 小时，`timeout-minutes: 355`。
-- `dl/` 与 `.ccache` 均做了 actions/cache（ccache 上限 2G，plain / full 共享同机型缓存），第二次起编译明显变快；发布阶段会自动清理旧缓存，每个仓库只保留最新 2 份 `dl` + 2 份 `ccache`。
+- `dl/` 与 `.ccache` 均做了 actions/cache（ccache 上限 2G，plain / full 共享同机型缓存），第二次起编译明显变快；发布阶段会自动清理旧缓存，按分组各保留最新 1 份（`dl` 按机型+变体、`ccache` 按机型）。
 - 本仓库不保存任何账号密码，属于纯公开构建配置。
 
 ## 补发 Release
