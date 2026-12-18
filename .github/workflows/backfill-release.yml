@@ -164,7 +164,7 @@ jobs:
             gh release edit "$TAG" --repo "$REPO" --notes "$NOTES"
           else
             gh release create "$TAG" $FW --repo "$REPO" \
-              --title "ZWRT ${DEVICE_LABEL} ${TAG}" --notes "$NOTES" --target main --latest
+              --title "ZWRT ${DEVICE_LABEL} ${TAG}" --notes "$NOTES" --target main-v2 --latest
           fi
           echo "https://github.com/${REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
 

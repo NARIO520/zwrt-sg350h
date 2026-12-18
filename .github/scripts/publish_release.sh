@@ -30,7 +30,7 @@ if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
   gh release upload "$TAG" $FW --repo "$REPO" --clobber
 elif gh release create "$TAG" $FW --repo "$REPO" \
   --title "${RELEASE_TITLE} ${SHORT_TAG}" \
-  --target main \
+  --target main-v2 \
   --latest; then
   echo "release $TAG 已创建"
 else
