@@ -29,6 +29,7 @@ on:
     paths-ignore:
       - "**.md"
       - ".github/**"
+      - ".gitignore"
 
 permissions:
   contents: write
