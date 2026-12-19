@@ -20,25 +20,24 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 |---|---|---|
 | `Build ZWRT SG350H` | 上游默认配置（plain） | `zwrt-SG350H-<上游提交日期>-<sha>` |
 | `Build ZWRT SG350H audit (2 plugins)` | plain 基础 + 仅追加审计插件（audit） | `zwrt-SG350H-<上游提交日期>-<sha>`（与其它变体共用） |
-| `Build ZWRT SG350H full (12 plugins)` | 额外编入 8 组插件（full） | `zwrt-SG350H-<上游提交日期>-<sha>`（与其它变体共用） |
+| `Build ZWRT SG350H full (11 plugins)` | 额外编入 7 组插件（full） | `zwrt-SG350H-<上游提交日期>-<sha>`（与其它变体共用） |
 
 三套固件**合并发布到同一个 Release**：plain 为原名，audit 版文件名带 `-audit` 后缀，full 版文件名带 `-full` 后缀，可按需选刷。
 
 **audit 版** = plain 配置 + 仅 `luci-app-zte-audit` + `zte-audit` 这 1 组 2 个包（配置里除这两个包外与 plain 完全一致；不生成 `initramfs.itb`，编译后校验 manifest 中包含这两个包，缺一即失败）。
 
-**full 版额外编入的 8 组插件**（12 个包，都是上游树内置包，无 feed、无源码改动）：
+**full 版额外编入的 7 组插件**（11 个包，都是上游树内置包，无 feed、无源码改动）：
 
 - `luci-app-zte-iptv` + `zte-iptv-omcproxy` + `zte-iptv-msd` — ZTE IPTV（二层桥 / 组播代理 / MSD Hub）
 - `luci-app-prism` — 轻量透明代理 + NPU TUN 直通
 - `luci-app-flowproxy` — 流量分流
-- `dae` — eBPF 透明代理
 - `mcfast` — 组播入口 eBPF 快转
 - `luci-app-lumen` — 轻量纯 C 边缘网关（DNS/DDNS/ACME/TLS 反代/中继）
 - `luci-app-zte-mesh` + `zte-meshd` — 统一 Wi-Fi Mesh / 多 OEM 直接入网 / FTTR 控制器
 - `luci-app-zte-audit` + `zte-audit` — NPU 协调 L7 行为审计（QUICv2 数据面 / SQM mark / 流式快照）
 
-full 版为支持 eBPF 额外启用宿主 LLVM 工具链与内核 `CONFIG_KERNEL_DEBUG_INFO_BTF=y`；
-编译后会校验 manifest 中 12 个包全部进镜像、内核 BTF 已落地，缺一即失败。
+full 版为支持 eBPF（mcfast）额外启用宿主 LLVM 工具链（不再启用内核 BTF）；
+编译后会校验 manifest 中 11 个包全部进镜像，缺一即失败。
 
 ## 触发方式
 
@@ -56,7 +55,7 @@ full 版为支持 eBPF 额外启用宿主 LLVM 工具链与内核 `CONFIG_KERNEL
   - 压缩包内含：`*squashfs-sysupgrade*.bin`、`*initramfs.itb`（**仅 plain 版提供**，audit / full 版不含）、`*.manifest`、`profiles.json`、`sha256sums`
 - 解压后在该目录执行 `sha256sum -c sha256sums` 即可校验固件、manifest 与 profiles.json（`sha256sums` 按最终文件名重新生成）
 
-Release notes 含版本说明（ZWRT 版本 / ImmortalWrt 基线 / 内核）、插件信息（plain 无额外插件、audit 含 2 个审计包、full 含 8 组共 12 个包，按实际发布的变体动态生成）与压缩包 sha256 校验值。
+Release notes 含版本说明（ZWRT 版本 / ImmortalWrt 基线 / 内核）、插件信息（plain 无额外插件、audit 含 2 个审计包、full 含 7 组共 11 个包，按实际发布的变体动态生成）与压缩包 sha256 校验值。
 
 Actions artifact 名为 `zwrt-SG350H-{plain,audit,full}-<上游短 SHA>`，Release tag 为 `zwrt-SG350H-<上游提交日期>-<上游短 SHA>`。
 

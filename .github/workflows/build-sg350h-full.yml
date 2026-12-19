@@ -1,18 +1,16 @@
-name: Build ZWRT SG350H full (12 plugins)
+name: Build ZWRT SG350H full (11 plugins)
 
-# 在纯上游源码上编入 8 组插件（12 个包），不修改任何上游文件：
+# 在纯上游源码上编入 7 组插件（11 个包），不修改任何上游文件：
 #   luci-app-zte-iptv (+ zte-iptv-omcproxy / zte-iptv-msd)  package/zte/
 #   luci-app-prism                                          package/fxfall/luci-app-prism
 #   luci-app-flowproxy                                      package/fxfall/luci-app-flowproxy
-#   dae                                                     package/network/services/dae
 #   mcfast                                                  package/network/services/mcfast
 #   luci-app-lumen                                         package/fxfall/luci-app-lumen
 #   luci-app-zte-mesh (+ zte-meshd)                        package/zte/
 #   luci-app-zte-audit (+ zte-audit)                       package/zte/
 #
-# 两处关键配置：
-#   1. BPF 工具链用宿主机 LLVM（CONFIG_BPF_TOOLCHAIN_HOST），否则默认会源码编译 LLVM
-#   2. 打开内核 BTF，dae 的 eBPF 程序依赖它（上游 dae/Makefile 明确要求）
+# 关键配置：
+#   BPF 工具链用宿主机 LLVM（CONFIG_BPF_TOOLCHAIN_HOST），否则默认会源码编译 LLVM（mcfast 需要）
 #
 # 构建与发布拆成两个 job：publish job 与 plain 共享 concurrency 锁（publish-<机型>），
 # 两套工作流的发布步骤严格串行，避免同时改写同一个 Release。
@@ -222,20 +220,12 @@ jobs:
           CONFIG_CCACHE=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
 
-          # dae 的 eBPF 程序需要内核 BTF；DEBUG_INFO_REDUCED 必须关掉，否则 BTF 生不出来
-          CONFIG_KERNEL_DEBUG_INFO=y
-          # CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
-          CONFIG_KERNEL_DEBUG_INFO_BTF=y
-          # CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES is not set
-          CONFIG_KERNEL_BPF_EVENTS=y
-
-          # 插件（12 个包）
+          # 插件（11 个包）
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_zte-iptv-omcproxy=y
           CONFIG_PACKAGE_zte-iptv-msd=y
           CONFIG_PACKAGE_luci-app-prism=y
           CONFIG_PACKAGE_luci-app-flowproxy=y
-          CONFIG_PACKAGE_dae=y
           CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
           CONFIG_PACKAGE_luci-app-zte-mesh=y
@@ -246,7 +236,7 @@ jobs:
 
           check() {
             echo "--- 关键符号"
-            grep -E '^CONFIG_(TARGET_zte|DEVEL|CCACHE|BPF_TOOLCHAIN|HAS_BPF|NEED_BPF|USE_LLVM|KERNEL_DEBUG_INFO|KERNEL_BPF_EVENTS)' .config | sort
+            grep -E '^CONFIG_(TARGET_zte|DEVEL|CCACHE|BPF_TOOLCHAIN|HAS_BPF|NEED_BPF|USE_LLVM|KERNEL_BPF_EVENTS)' .config | sort
             echo "--- 逐个校验"
             FAIL=0
             for sym in \
@@ -255,7 +245,6 @@ jobs:
               CONFIG_PACKAGE_zte-iptv-msd \
               CONFIG_PACKAGE_luci-app-prism \
               CONFIG_PACKAGE_luci-app-flowproxy \
-              CONFIG_PACKAGE_dae \
               CONFIG_PACKAGE_mcfast \
               CONFIG_PACKAGE_luci-app-lumen \
               CONFIG_PACKAGE_luci-app-zte-mesh \
@@ -263,8 +252,7 @@ jobs:
               CONFIG_PACKAGE_luci-app-zte-audit \
               CONFIG_PACKAGE_zte-audit \
               CONFIG_BPF_TOOLCHAIN_HOST \
-              CONFIG_CCACHE \
-              CONFIG_KERNEL_DEBUG_INFO_BTF
+              CONFIG_CCACHE
             do
               if grep -qx "${sym}=y" .config; then
                 echo "OK   ${sym}"
@@ -305,20 +293,12 @@ jobs:
           CONFIG_CCACHE=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
 
-          # dae 的 eBPF 程序需要内核 BTF；DEBUG_INFO_REDUCED 必须关掉，否则 BTF 生不出来
-          CONFIG_KERNEL_DEBUG_INFO=y
-          # CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set
-          CONFIG_KERNEL_DEBUG_INFO_BTF=y
-          # CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES is not set
-          CONFIG_KERNEL_BPF_EVENTS=y
-
-          # 插件（12 个包）
+          # 插件（11 个包）
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_zte-iptv-omcproxy=y
           CONFIG_PACKAGE_zte-iptv-msd=y
           CONFIG_PACKAGE_luci-app-prism=y
           CONFIG_PACKAGE_luci-app-flowproxy=y
-          CONFIG_PACKAGE_dae=y
           CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
           CONFIG_PACKAGE_luci-app-zte-mesh=y
@@ -348,23 +328,10 @@ jobs:
           ccache -s || true
           df -h /
 
-      - name: Verify kernel BTF and image packages
+      - name: Verify image packages
         working-directory: ZWRT
         run: |
-          # README 约定：BTF 与 12 个包缺一即失败（不再只打 warning）
-          kcfg=$(find build_dir -maxdepth 4 -name ".config" -path "*linux*" | head -1)
-          echo "kernel config: $kcfg"
-          if [ -z "$kcfg" ]; then
-            echo "::error::未找到内核 .config，无法确认 BTF 是否生效"
-            exit 1
-          fi
-          if grep -qx 'CONFIG_DEBUG_INFO_BTF=y' "$kcfg"; then
-            echo "OK   内核已启用 BTF（dae 可用）"
-          else
-            echo "::error::内核 BTF 未生效（CONFIG_DEBUG_INFO_BTF 缺失），dae 的 eBPF 功能不可用"
-            exit 1
-          fi
-
+          # README 约定：11 个包缺一即失败（不再只打 warning）
           man=$(find bin/targets -type f -name '*.manifest' ! -path '*/packages/*' | head -1)
           echo "manifest: $man"
           if [ -z "$man" ]; then
@@ -372,7 +339,7 @@ jobs:
             exit 1
           fi
           cat "$man"
-          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy dae mcfast luci-app-lumen luci-app-zte-mesh zte-meshd luci-app-zte-audit zte-audit; do
+          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy mcfast luci-app-lumen luci-app-zte-mesh zte-meshd luci-app-zte-audit zte-audit; do
             if grep -qE "^${p} " "$man"; then
               echo "OK   镜像包含 $p"
             else

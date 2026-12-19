@@ -35,7 +35,6 @@ PLUGIN_GROUPS = [
     "`luci-app-zte-iptv` + `zte-iptv-omcproxy` + `zte-iptv-msd` — ZTE IPTV（二层桥 / fw4 组播代理 / MSD Hub）",
     "`luci-app-prism` — 轻量透明代理路由 + NPU TUN 直通",
     "`luci-app-flowproxy` — FlowProxy 流量分流",
-    "`dae` — eBPF 透明代理（内核已启用 BTF）",
     "`mcfast` — 组播入口 eBPF 快转",
     "`luci-app-lumen` — 轻量纯 C 边缘网关（DNS/DDNS/ACME/TLS 反代/中继）",
     "`luci-app-zte-mesh` + `zte-meshd` — 统一 Wi-Fi Mesh / 多 OEM 直接入网 / FTTR 控制器",
@@ -218,7 +217,7 @@ def main() -> int:
         "`nf_flow_table → fnoffload → npu` 三层硬件加速、ZFP 四分区微码、zte-core 7 包解耦）"
     )
     lines.append(f"- 基线：ImmortalWrt `openwrt-{base_ver}`，内核 Linux {kernel_ver}")
-    lines.append("- 源码零改动：仅选择机型（plain）或追加插件（audit 2 个包 / full 12 个包）")
+    lines.append("- 源码零改动：仅选择机型（plain）或追加插件（audit 2 个包 / full 11 个包）")
     lines.append("")
     lines.append("### 插件信息")
     lines.append("")
@@ -231,7 +230,7 @@ def main() -> int:
         lines.append(f"- {PLUGIN_GROUPS[-1]}")
         lines.append("")
     if has_full:
-        lines.append("**full 版**（文件名带 `-full` 后缀）额外编入 8 组插件（12 个包）：")
+        lines.append("**full 版**（文件名带 `-full` 后缀）额外编入 7 组插件（11 个包）：")
         lines.append("")
         lines.extend(f"- {g}" for g in PLUGIN_GROUPS)
         lines.append("")
