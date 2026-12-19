@@ -1,16 +1,32 @@
 name: Build ZWRT SG350H
 
-# 纯上游编译：克隆 fxfall/ZWRT，不打补丁、不加 files/、不改源码，
-# 只用 target/device 三行 .config 选机型。
+# 单工作流全量构建：一个 workflow 内用 matrix 并行编译全部变体（plain / audit / full），
+# 最后统一发布到同一个 Release。
 #
-# 构建与发布拆成两个 job：publish job 按机型共享 concurrency 锁，
-# plain / full 两套工作流的发布步骤严格串行，避免同时改写同一个 Release。
+# plain（matrix: plain）—— 纯上游编译：克隆 fxfall/ZWRT，不打补丁、不注入 files/、不改源码，
+#   只用 target/device 三行 .config 选机型，生成 sysupgrade.bin + initramfs.itb。
+# audit（matrix: audit）—— plain 配置 + 仅追加 2 个审计包（luci-app-zte-audit + zte-audit），
+#   不生成 initramfs.itb，编译后校验 manifest 含这两个包。
+# full（matrix: full）—— 在纯上游源码上编入 7 组插件（11 个包），不修改任何上游文件：
+#   luci-app-zte-iptv (+ zte-iptv-omcproxy / zte-iptv-msd)  package/zte/
+#   luci-app-prism                                          package/fxfall/luci-app-prism
+#   luci-app-flowproxy                                      package/fxfall/luci-app-flowproxy
+#   mcfast                                                  package/network/services/mcfast
+#   luci-app-lumen                                          package/fxfall/luci-app-lumen
+#   luci-app-zte-mesh (+ zte-meshd)                         package/zte/
+#   luci-app-zte-audit (+ zte-audit)                        package/zte/
+#   关键配置：BPF 工具链用宿主机 LLVM（CONFIG_BPF_TOOLCHAIN_HOST），否则默认会源码编译 LLVM（mcfast 需要）
+#
+# 三个 job：
+#   prepare  只解析一次上游提交（sha / tag 日期）并预检 feed pin 可达性，锁定所有变体用到同一提交；
+#   build    matrix 并行编译 plain / audit / full，fail-fast: false 互不影响；
+#   publish  下载所有已成功的变体产物，一次性上传 zip 并生成 notes（无并发改写 Release 的竞态）。
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "自定义发布 tag（留空则自动生成 zwrt-SG350H-<上游提交日期>-<sha>）"
+        description: "自定义发布 tag（留空则自动生成 zwrt-SG350H-<上游提交日期>-<sha>，各变体共用）"
         required: false
         default: ""
   push:
@@ -31,7 +47,6 @@ concurrency:
 env:
   DEVICE: star_sg350h
   DEVICE_LABEL: SG350H
-  VARIANT: plain
   UPSTREAM: fxfall/ZWRT
   UPSTREAM_REF: next
   # ccache 编译缓存（参见 fxfall/ZWRT#269）
@@ -41,89 +56,31 @@ env:
   CCACHE_DIR: ${{ github.workspace }}/ZWRT/.ccache
 
 jobs:
-  build:
+  # 解析上游提交并预检 feed pin：所有变体共用同一 sha / tag 日期，避免各变体克隆时上游前进
+  prepare:
     runs-on: ubuntu-22.04
-    timeout-minutes: 355
+    timeout-minutes: 15
     outputs:
-      upstream_sha: ${{ steps.clone.outputs.upstream_sha }}
-      tag_date: ${{ steps.clone.outputs.tag_date }}
+      upstream_sha: ${{ steps.resolve.outputs.upstream_sha }}
+      tag_date: ${{ steps.resolve.outputs.tag_date }}
 
     steps:
-      - name: Checkout build repo (make_notes.py 等仓库内脚本依赖此步骤)
-        uses: actions/checkout@v4
-
-      - name: Show runner resources
+      - name: Resolve upstream commit
+        id: resolve
         run: |
-          nproc
-          free -h
-          df -h /
-
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
-            /opt/az /usr/share/swift /var/lib/docker /var/lib/containerd
-          sudo apt-get clean
-          df -h /
-
-      - name: Add swap (防止并发编译被 OOM kill)
-        run: |
-          # 尽力而为：任何一步失败都不阻断构建
-          if [ ! -f /swapfile ]; then
-            sudo fallocate -l 8G /swapfile \
-              || sudo dd if=/dev/zero of=/swapfile bs=1M count=8192 \
-              || echo "::warning::无法创建 swapfile，跳过"
-          fi
-          if [ -f /swapfile ]; then
-            sudo chmod 600 /swapfile || true
-            sudo mkswap /swapfile || true
-            sudo swapon /swapfile || echo "::warning::swapon 失败，跳过"
-          fi
-          free -h
-          df -h /
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
-            gettext git libncurses-dev libssl-dev python3-distutils \
-            python3-setuptools rsync unzip zlib1g-dev file wget curl \
-            ca-certificates subversion libelf-dev swig time patch \
-            autoconf automake autopoint bzip2 libtool pkg-config libzstd-dev \
-            cpio device-tree-compiler lzma xz-utils ccache
-          df -h /
-
-      - name: Clone upstream ${{ env.UPSTREAM }}
-        id: clone
-        run: |
-          git clone --depth 1 --branch "$UPSTREAM_REF" "https://github.com/$UPSTREAM.git" ZWRT
-          cd ZWRT
+          git clone --depth 1 --branch "$UPSTREAM_REF" "https://github.com/$UPSTREAM.git" upstream
+          cd upstream
           SHA=$(git rev-parse --short HEAD)
           # tag 日期取上游 commit 的 UTC 日期（不是构建完成时间），
-          # 保证 plain / full 无论排队多久或跨 UTC 午夜都算出完全相同的 tag
+          # 保证所有变体无论排队多久或跨 UTC 午夜都算出完全相同的 tag
           TAG_DATE=$(TZ=UTC date -u -d "@$(git log -1 --format=%ct)" +%Y%m%d)
-          echo "UPSTREAM_SHA=$SHA" >> "$GITHUB_ENV"
-          echo "TAG_DATE=$TAG_DATE" >> "$GITHUB_ENV"
           echo "upstream_sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "tag_date=$TAG_DATE" >> "$GITHUB_OUTPUT"
-          git log -1 --format='%h %ad %s' --date=iso
-
-      - name: Detect upstream version
-        working-directory: ZWRT
-        run: |
-          # 上游无 tag/VERSION 文件：next 分支即 ZWRT v4.0（ZFP V4.0）架构。
-          # 从 README 提取版本号与内核版本，失败则回退默认值。
-          ZWRT_VER=$(grep -oP 'ZWRT v\K[0-9]+\.[0-9]+' README.md | head -1 || true)
-          KERNEL_VER=$(grep -oP 'Linux \K[0-9]+\.[0-9]+\.[0-9]+' README.md | head -1 || true)
-          BASE_VER=$(grep -oP 'openwrt-\K[0-9]+\.[0-9]+' README.md | head -1 || true)
-          echo "ZWRT_VER=${ZWRT_VER:-4.0}" >> "$GITHUB_ENV"
-          echo "KERNEL_VER=${KERNEL_VER:-7.3.8}" >> "$GITHUB_ENV"
-          echo "BASE_VER=${BASE_VER:-25.12}" >> "$GITHUB_ENV"
-          echo "上游版本: ZWRT ${ZWRT_VER:-4.0} / ImmortalWrt ${BASE_VER:-25.12} / Linux ${KERNEL_VER:-7.3.8}"
+          echo "上游提交: $(git log -1 --format='%h %ad %s' --date=iso)"
+          echo "预计 tag: zwrt-SG350H-${TAG_DATE}-${SHA}"
 
       - name: Preflight check pinned feed commits are reachable
-        working-directory: ZWRT
+        working-directory: upstream
         run: |
           # 纯上游原则下不改写 feeds.conf.default；这里只做可达性预检，
           # 上游 pin 若被 force-push 抹掉则提前失败并给出明确原因。
@@ -161,6 +118,103 @@ jobs:
           done < feeds.conf.default
           test "$FAIL" -eq 0
 
+  build:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: plain
+          - variant: audit
+          - variant: full
+    env:
+      VARIANT: ${{ matrix.variant }}
+      UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
+      TAG_DATE: ${{ needs.prepare.outputs.tag_date }}
+
+    steps:
+      - name: Checkout build repo (make_notes.py 等仓库内脚本依赖此步骤)
+        uses: actions/checkout@v4
+
+      - name: Show runner resources
+        run: |
+          nproc
+          free -h
+          df -h /
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /opt/az /usr/share/swift /var/lib/docker /var/lib/containerd \
+            /usr/local/go /usr/lib/jvm /usr/lib/mono /opt/microsoft
+          sudo apt-get clean
+          df -h /
+
+      - name: Add swap (防止并发编译被 OOM kill)
+        run: |
+          # runner 可能被复用：先卸载并删除旧 /swapfile 再重建 12G，
+          # 否则 mkswap/swapon 可能报 busy 而静默降级。任何一步失败都不阻断构建。
+          sudo swapoff /swapfile 2>/dev/null || true
+          sudo rm -f /swapfile
+          sudo fallocate -l 12G /swapfile \
+            || sudo dd if=/dev/zero of=/swapfile bs=1M count=12288 \
+            || echo "::warning::无法创建 swapfile，跳过"
+          if [ -f /swapfile ]; then
+            sudo chmod 600 /swapfile || true
+            sudo mkswap /swapfile || true
+            sudo swapon /swapfile || echo "::warning::swapon 失败，跳过"
+          fi
+          free -h
+          df -h /
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang llvm lld dwarves \
+            flex bison g++ gawk gcc-multilib g++-multilib \
+            gettext git libncurses-dev libssl-dev python3-distutils \
+            python3-setuptools rsync unzip zlib1g-dev file wget curl \
+            ca-certificates subversion libelf-dev swig time patch \
+            autoconf automake autopoint bzip2 libtool pkg-config libzstd-dev \
+            cpio device-tree-compiler lzma xz-utils ccache
+          echo "--- host LLVM 版本检查（eBPF 需要 clang>=12 及 llc/opt/llvm-dis/llvm-strip）"
+          clang --version | head -1
+          for t in clang llc opt llvm-dis llvm-strip; do
+            printf '%-12s %s\n' "$t" "$(command -v $t || echo MISSING)"
+          done
+          pahole --version || true
+          df -h /
+
+      - name: Clone upstream ${{ env.UPSTREAM }} (locked to prepare sha)
+        id: clone
+        run: |
+          git clone --depth 1 --branch "$UPSTREAM_REF" "https://github.com/$UPSTREAM.git" ZWRT
+          cd ZWRT
+          if [ "$(git rev-parse --short HEAD)" != "$UPSTREAM_SHA" ]; then
+            echo "上游在 prepare 之后有新提交，切换到锁定的 $UPSTREAM_SHA"
+            git fetch --depth 1 origin "$UPSTREAM_SHA"
+            git checkout -q FETCH_HEAD
+          fi
+          test "$(git rev-parse --short HEAD)" = "$UPSTREAM_SHA"
+          git log -1 --format='%h %ad %s' --date=iso
+
+      - name: Detect upstream version
+        working-directory: ZWRT
+        run: |
+          # 上游无 tag/VERSION 文件：next 分支即 ZWRT v4.0（ZFP V4.0）架构。
+          # 从 README 提取版本号与内核版本，失败则回退默认值。
+          ZWRT_VER=$(grep -oP 'ZWRT v\K[0-9]+\.[0-9]+' README.md | head -1 || true)
+          KERNEL_VER=$(grep -oP 'Linux \K[0-9]+\.[0-9]+\.[0-9]+' README.md | head -1 || true)
+          BASE_VER=$(grep -oP 'openwrt-\K[0-9]+\.[0-9]+' README.md | head -1 || true)
+          echo "ZWRT_VER=${ZWRT_VER:-4.0}" >> "$GITHUB_ENV"
+          echo "KERNEL_VER=${KERNEL_VER:-7.3.9}" >> "$GITHUB_ENV"
+          echo "BASE_VER=${BASE_VER:-25.12}" >> "$GITHUB_ENV"
+          echo "上游版本: ZWRT ${ZWRT_VER:-4.0} / ImmortalWrt ${BASE_VER:-25.12} / Linux ${KERNEL_VER:-7.3.9}"
+
       - name: Update and install feeds
         working-directory: ZWRT
         run: |
@@ -178,13 +232,15 @@ jobs:
       - name: Restore ccache
         uses: actions/cache@v4
         with:
+          # matrix 里所有变体同属一个 run_id，ccache key 必须带变体名，否则同 run 内互相冲突
           path: ZWRT/.ccache
-          key: zwrt-ccache-${{ env.DEVICE }}-${{ github.run_id }}
+          key: zwrt-ccache-${{ env.DEVICE }}-${{ env.VARIANT }}-${{ github.run_id }}
           restore-keys: |
+            zwrt-ccache-${{ env.DEVICE }}-${{ env.VARIANT }}-
             zwrt-ccache-${{ env.DEVICE }}-
 
-
-      - name: Configure ${{ env.DEVICE_LABEL }}
+      - name: Configure ${{ env.DEVICE_LABEL }} (plain)
+        if: matrix.variant == 'plain'
         working-directory: ZWRT
         run: |
           cat > .config <<EOF
@@ -203,6 +259,198 @@ jobs:
           test "$(grep -c '^CONFIG_CCACHE=y$' .config)" -eq 1
           echo "ARCH=$(grep -oP '(?<=^CONFIG_TARGET_ARCH_PACKAGES=")[^"]+' .config || true)"
 
+      - name: Configure ${{ env.DEVICE_LABEL }} + audit plugins
+        if: matrix.variant == 'audit'
+        working-directory: ZWRT
+        run: |
+          set -o pipefail
+          # 在 plain 配置基础上仅追加 2 个审计包（luci-app-zte-audit 依赖 zte-audit）。
+          # 上游树有约 170 条 Kconfig 递归依赖，prompt 偶尔被隐藏，所以 defconfig 带一次重试。
+          cat > .config <<EOF
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y
+          # 不生成 initramfs.itb（仅 plain 版生成）；该 symbol 在本 target 默认 y，必须显式关闭
+          # CONFIG_TARGET_ROOTFS_INITRAMFS is not set
+
+          # ccache 加速（CONFIG_CCACHE 依赖 CONFIG_DEVEL，缺一会被 defconfig 清掉）
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+
+          # 审计插件（仅此 2 个包，其余配置与 plain 完全一致）
+          CONFIG_PACKAGE_luci-app-zte-audit=y
+          CONFIG_PACKAGE_zte-audit=y
+          EOF
+
+          check() {
+            echo "--- 关键符号"
+            grep -E '^CONFIG_(TARGET_zte|TARGET_zte_zx279133_DEVICE|TARGET_ROOTFS_INITRAMFS|DEVEL|CCACHE|PACKAGE_luci-app-zte-audit|PACKAGE_zte-audit)' .config | sort
+            echo "--- 逐个校验"
+            FAIL=0
+            if grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config; then
+              echo "BAD  CONFIG_TARGET_ROOTFS_INITRAMFS=y（audit 版不应生成 initramfs.itb）"
+              FAIL=1
+            else
+              echo "OK   CONFIG_TARGET_ROOTFS_INITRAMFS 未启用（不生成 initramfs.itb）"
+            fi
+            for sym in \
+              CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE} \
+              CONFIG_CCACHE \
+              CONFIG_PACKAGE_luci-app-zte-audit \
+              CONFIG_PACKAGE_zte-audit
+            do
+              if grep -qx "${sym}=y" .config; then
+                echo "OK   ${sym}"
+              else
+                echo "MISS ${sym}"
+                FAIL=1
+              fi
+            done
+            return $FAIL
+          }
+
+          make defconfig 2>&1 | tee defconfig.log
+          echo "--- defconfig WARNING"
+          grep -i '^warning' defconfig.log || echo "(无)"
+
+          if ! check; then
+            echo "==> 第一轮有符号被 Kconfig 丢弃，追加后重跑一次 defconfig"
+            cat >> .config <<EOF
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y
+          # 不生成 initramfs.itb（仅 plain 版生成）；该 symbol 在本 target 默认 y，必须显式关闭
+          # CONFIG_TARGET_ROOTFS_INITRAMFS is not set
+
+          # ccache 加速（CONFIG_CCACHE 依赖 CONFIG_DEVEL，缺一会被 defconfig 清掉）
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+
+          # 审计插件（仅此 2 个包，其余配置与 plain 完全一致）
+          CONFIG_PACKAGE_luci-app-zte-audit=y
+          CONFIG_PACKAGE_zte-audit=y
+          EOF
+            make defconfig 2>&1 | tee -a defconfig.log
+            if ! check; then
+              echo "::error::关键符号第二轮仍未生效，停止构建（见 defconfig.log）"
+              exit 1
+            fi
+          fi
+          echo "✓ 全部关键符号就绪"
+          echo "ARCH=$(grep -oP '(?<=^CONFIG_TARGET_ARCH_PACKAGES=")[^"]+' .config || true)"
+
+      - name: Configure ${{ env.DEVICE_LABEL }} + plugins (full)
+        if: matrix.variant == 'full'
+        working-directory: ZWRT
+        run: |
+          set -o pipefail
+          # 上游树本身有约 170 条 Kconfig 递归依赖（v1 只选 target 也存在，rc=0 不算失败），
+          # 解析顺序偶尔会丢掉 prompt 被隐藏的符号，所以带一次重试。
+          cat > .config <<EOF
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y
+          # full 版不生成 initramfs.itb（仅 plain 版生成）；该 symbol 在本 target 默认 y，必须显式关闭
+          # CONFIG_TARGET_ROOTFS_INITRAMFS is not set
+
+          # DEVEL 用来让 BPF_TOOLCHAIN 这个 choice 的 prompt 显形，否则会被强制回默认
+          # 的「源码编译 LLVM」（USE_LLVM_BUILD），多花一小时且吃磁盘
+          CONFIG_DEVEL=y
+          CONFIG_CCACHE=y
+          CONFIG_BPF_TOOLCHAIN_HOST=y
+
+          # 插件（11 个包）
+          CONFIG_PACKAGE_luci-app-zte-iptv=y
+          CONFIG_PACKAGE_zte-iptv-omcproxy=y
+          CONFIG_PACKAGE_zte-iptv-msd=y
+          CONFIG_PACKAGE_luci-app-prism=y
+          CONFIG_PACKAGE_luci-app-flowproxy=y
+          CONFIG_PACKAGE_mcfast=y
+          CONFIG_PACKAGE_luci-app-lumen=y
+          CONFIG_PACKAGE_luci-app-zte-mesh=y
+          CONFIG_PACKAGE_zte-meshd=y
+          CONFIG_PACKAGE_luci-app-zte-audit=y
+          CONFIG_PACKAGE_zte-audit=y
+          EOF
+
+          check() {
+            echo "--- 关键符号"
+            grep -E '^CONFIG_(TARGET_zte|DEVEL|CCACHE|BPF_TOOLCHAIN|HAS_BPF|NEED_BPF|USE_LLVM|KERNEL_BPF_EVENTS)' .config | sort
+            echo "--- 逐个校验"
+            FAIL=0
+            for sym in \
+              CONFIG_PACKAGE_luci-app-zte-iptv \
+              CONFIG_PACKAGE_zte-iptv-omcproxy \
+              CONFIG_PACKAGE_zte-iptv-msd \
+              CONFIG_PACKAGE_luci-app-prism \
+              CONFIG_PACKAGE_luci-app-flowproxy \
+              CONFIG_PACKAGE_mcfast \
+              CONFIG_PACKAGE_luci-app-lumen \
+              CONFIG_PACKAGE_luci-app-zte-mesh \
+              CONFIG_PACKAGE_zte-meshd \
+              CONFIG_PACKAGE_luci-app-zte-audit \
+              CONFIG_PACKAGE_zte-audit \
+              CONFIG_BPF_TOOLCHAIN_HOST \
+              CONFIG_CCACHE
+            do
+              if grep -qx "${sym}=y" .config; then
+                echo "OK   ${sym}"
+              else
+                echo "MISS ${sym}"
+                FAIL=1
+              fi
+            done
+            if grep -qx 'CONFIG_USE_LLVM_BUILD=y' .config; then
+              echo "BAD  回退到源码编译 LLVM（CONFIG_USE_LLVM_BUILD=y）"
+              FAIL=1
+            fi
+            if grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config; then
+              echo "BAD  CONFIG_TARGET_ROOTFS_INITRAMFS=y（full 版不应生成 initramfs.itb）"
+              FAIL=1
+            else
+              echo "OK   CONFIG_TARGET_ROOTFS_INITRAMFS 未启用（不生成 initramfs.itb）"
+            fi
+            return $FAIL
+          }
+
+          make defconfig 2>&1 | tee defconfig.log
+          echo "--- defconfig WARNING"
+          grep -i '^warning' defconfig.log || echo "(无)"
+
+          if ! check; then
+            echo "==> 第一轮有符号被 Kconfig 丢弃，追加后重跑一次 defconfig"
+            cat >> .config <<EOF
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE}=y
+          # full 版不生成 initramfs.itb（仅 plain 版生成）；该 symbol 在本 target 默认 y，必须显式关闭
+          # CONFIG_TARGET_ROOTFS_INITRAMFS is not set
+
+          # DEVEL 用来让 BPF_TOOLCHAIN 这个 choice 的 prompt 显形，否则会被强制回默认
+          # 的「源码编译 LLVM」（USE_LLVM_BUILD），多花一小时且吃磁盘
+          CONFIG_BPF_TOOLCHAIN_HOST=y
+
+          # 插件（11 个包）
+          CONFIG_PACKAGE_luci-app-zte-iptv=y
+          CONFIG_PACKAGE_zte-iptv-omcproxy=y
+          CONFIG_PACKAGE_zte-iptv-msd=y
+          CONFIG_PACKAGE_luci-app-prism=y
+          CONFIG_PACKAGE_luci-app-flowproxy=y
+          CONFIG_PACKAGE_mcfast=y
+          CONFIG_PACKAGE_luci-app-lumen=y
+          CONFIG_PACKAGE_luci-app-zte-mesh=y
+          CONFIG_PACKAGE_zte-meshd=y
+          CONFIG_PACKAGE_luci-app-zte-audit=y
+          CONFIG_PACKAGE_zte-audit=y
+          EOF
+            make defconfig 2>&1 | tee -a defconfig.log
+            if ! check; then
+              echo "::error::关键符号第二轮仍未生效，停止构建（见 defconfig.log）"
+              exit 1
+            fi
+          fi
+          echo "✓ 全部关键符号就绪"
+
       - name: Download sources
         working-directory: ZWRT
         run: make -j"$(nproc)" download
@@ -217,14 +465,73 @@ jobs:
           ccache -s || true
           df -h /
 
+      - name: Verify audit packages in image
+        if: matrix.variant == 'audit'
+        working-directory: ZWRT
+        run: |
+          # audit 版约定：2 个审计包必须进镜像，缺一即失败
+          man=$(find bin/targets -type f -name '*.manifest' ! -path '*/packages/*' | head -1)
+          echo "manifest: $man"
+          if [ -z "$man" ]; then
+            echo "::error::未找到镜像 manifest，无法校验插件是否进镜像"
+            exit 1
+          fi
+          cat "$man"
+          for p in luci-app-zte-audit zte-audit; do
+            if grep -qE "^${p} " "$man"; then
+              echo "OK   镜像包含 $p"
+            else
+              echo "::error::镜像里没有 $p"
+              exit 1
+            fi
+          done
+
+      - name: Verify image packages (full)
+        if: matrix.variant == 'full'
+        working-directory: ZWRT
+        run: |
+          # README 约定：11 个包缺一即失败（不再只打 warning）
+          man=$(find bin/targets -type f -name '*.manifest' ! -path '*/packages/*' | head -1)
+          echo "manifest: $man"
+          if [ -z "$man" ]; then
+            echo "::error::未找到镜像 manifest，无法校验插件是否进镜像"
+            exit 1
+          fi
+          cat "$man"
+          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy mcfast luci-app-lumen luci-app-zte-mesh zte-meshd luci-app-zte-audit zte-audit; do
+            if grep -qE "^${p} " "$man"; then
+              echo "OK   镜像包含 $p"
+            else
+              echo "::error::镜像里没有 $p"
+              exit 1
+            fi
+          done
+
       - name: Collect images
         working-directory: ZWRT
         run: |
           mkdir -p ../out
           find bin/targets -type f -print | sort
-          # 收集固件（sysupgrade.bin + initramfs.itb）与 manifest、profiles.json（sha256sums 在打包步骤重新生成）
-          find bin/targets -type f \( -name '*sysupgrade*' -o -name '*.itb' \) \
-            -exec cp -v {} ../out/ \;
+          # plain 版收集 sysupgrade.bin + initramfs.itb；audit / full 版只收集 sysupgrade.bin
+          if [ "$VARIANT" = "plain" ]; then
+            find bin/targets -type f \( -name '*sysupgrade*' -o -name '*.itb' \) \
+              -exec cp -v {} ../out/ \;
+          else
+            find bin/targets -type f -name '*sysupgrade*' \
+              -exec cp -v {} ../out/ \;
+            # 与 plain 版共用同一 Release：固件文件名全部加 -<variant> 后缀避免重名冲突
+            (
+              cd ../out
+              for f in *; do
+                base="${f%.*}"; ext="${f##*.}"
+                if [ "$base" = "$f" ]; then
+                  mv "$f" "${f}-${VARIANT}"
+                else
+                  mv "$f" "${base}-${VARIANT}.${ext}"
+                fi
+              done
+            )
+          fi
           # 收集镜像 manifest（排除 packages/ 下的 Packages.manifest）与 profiles.json
           MAN=$(find bin/targets -type f -name '*.manifest' ! -path '*/packages/*' | head -1)
           test -n "$MAN" || { echo "::error::未找到镜像 manifest"; exit 1; }
@@ -242,7 +549,7 @@ jobs:
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zwrt-${{ env.DEVICE_LABEL }}-${{ env.VARIANT }}-${{ steps.clone.outputs.upstream_sha }}
+          name: zwrt-${{ env.DEVICE_LABEL }}-${{ matrix.variant }}-${{ needs.prepare.outputs.upstream_sha }}
           path: |
             out/*.zip
             out/meta-*.json
@@ -253,8 +560,10 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log-${{ github.run_number }}
-          path: ZWRT/build.log
+          name: build-log-${{ github.run_number }}-${{ matrix.variant }}
+          path: |
+            ZWRT/build.log
+            ZWRT/defconfig.log
           if-no-files-found: ignore
           retention-days: 7
 
@@ -270,36 +579,62 @@ jobs:
             echo "- 产物数: ${IMAGE_COUNT:-0}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # 发布阶段：与另一变体共享 concurrency group（publish-<机型>），严格串行，
-  # 避免 plain / full 同时 create / upload / edit 同一个 Release 的竞态。
+  # 发布阶段：本 run 内唯一发布 job，一次上传所有已成功变体的 zip。
+  # 本 workflow 内无并发（workflow 级 concurrency 保证同仓库串行）；publish job 仍保留
+  # publish-<device> 锁，用于与 Backfill release from artifact 工作流互斥。
   publish:
-    needs: build
+    needs: [prepare, build]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.build.result != 'skipped' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     concurrency:
       group: publish-star_sg350h
       cancel-in-progress: false
     env:
-      UPSTREAM_SHA: ${{ needs.build.outputs.upstream_sha }}
-      TAG_DATE: ${{ needs.build.outputs.tag_date }}
+      UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
+      TAG_DATE: ${{ needs.prepare.outputs.tag_date }}
 
     steps:
       - name: Checkout build repo (make_notes.py 等仓库内脚本依赖此步骤)
         uses: actions/checkout@v4
 
       - name: Prune old caches (按分组各保留最新 1 份)
-        # 缓存配额每仓库 10GB：dl 按「机型+变体」、ccache 按「机型」分组，每组只留最新 1 份
+        # 缓存配额每仓库 10GB：dl / ccache 均按「机型+变体」分组，每组只留最新 1 份
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: python3 .github/scripts/prune_caches.py "$REPO"
 
-      - name: Download firmware artifact
+      # 各变体 artifact 独立下载；某个变体编译失败时该 artifact 不存在，continue-on-error 跳过
+      - name: Download plain firmware artifact
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
-          name: zwrt-${{ env.DEVICE_LABEL }}-${{ env.VARIANT }}-${{ needs.build.outputs.upstream_sha }}
+          name: zwrt-SG350H-plain-${{ needs.prepare.outputs.upstream_sha }}
           path: out
+
+      - name: Download audit firmware artifact
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: zwrt-SG350H-audit-${{ needs.prepare.outputs.upstream_sha }}
+          path: out
+
+      - name: Download full firmware artifact
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: zwrt-SG350H-full-${{ needs.prepare.outputs.upstream_sha }}
+          path: out
+
+      - name: Check downloaded artifacts
+        run: |
+          ls -l out || true
+          if ! ls out/*.zip >/dev/null 2>&1; then
+            echo "::error::没有可发布的固件压缩包（所有变体构建均失败）"
+            exit 1
+          fi
 
       - name: Publish release
         env:
@@ -321,7 +656,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "### ZWRT ${DEVICE_LABEL} / ${VARIANT} 发布"
+            echo "### ZWRT ${DEVICE_LABEL} 发布"
             echo ""
             echo "- 结果: ${{ job.status }}"
             echo "- Release: ${RELEASE_TAG:-（未发布）}"

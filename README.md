@@ -14,15 +14,17 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 | 网口 | 10G XG-PON / 10G-EPON 光口 + 1× 2.5G + 3× 1G + USB |
 | 架构 | `aarch64_cortex-a53` |
 
-## 三个构建版本
+## 构建版本与工作流
 
-| 工作流 | 内容 | Release tag |
+只有一个工作流 `Build ZWRT SG350H`：用 **matrix 并行构建 plain、audit、full 三个变体**（同一上游提交、同一次 run），全部编译完成后由唯一的 publish job 统一发布。
+
+| 变体 | 内容 | Release tag |
 |---|---|---|
-| `Build ZWRT SG350H` | 上游默认配置（plain） | `zwrt-SG350H-<上游提交日期>-<sha>` |
-| `Build ZWRT SG350H audit (2 plugins)` | plain 基础 + 仅追加审计插件（audit） | `zwrt-SG350H-<上游提交日期>-<sha>`（与其它变体共用） |
-| `Build ZWRT SG350H full (11 plugins)` | 额外编入 7 组插件（full） | `zwrt-SG350H-<上游提交日期>-<sha>`（与其它变体共用） |
+| plain | 上游默认配置 | `zwrt-SG350H-<上游提交日期>-<sha>` |
+| audit | plain 基础 + 仅追加审计插件（2 个包） | 同 plain（共用同一 tag / Release） |
+| full | 额外编入 7 组插件（11 个包） | 同 plain（共用同一 tag / Release） |
 
-三套固件**合并发布到同一个 Release**：plain 为原名，audit 版文件名带 `-audit` 后缀，full 版文件名带 `-full` 后缀，可按需选刷。
+三套固件**合并发布到同一个 Release**：plain 为原名，audit 版文件名带 `-audit` 后缀，full 版文件名带 `-full` 后缀，可按需选刷。三个变体互不影响：某个变体失败时，已成功的变体仍会正常发布。
 
 **audit 版** = plain 配置 + 仅 `luci-app-zte-audit` + `zte-audit` 这 1 组 2 个包（配置里除这两个包外与 plain 完全一致；不生成 `initramfs.itb`，编译后校验 manifest 中包含这两个包，缺一即失败）。
 
@@ -41,11 +43,11 @@ full 版为支持 eBPF（mcfast）额外启用宿主 LLVM 工具链（不再启�
 
 ## 触发方式
 
-- **Actions → 选对应工作流 → Run workflow**
+- **Actions → 选工作流 `Build ZWRT SG350H` → Run workflow**，一次触发构建 plain + audit + full 三个变体
 - 编译成功后**自动发布到 Releases**（tag 见上表），同名 tag 重复构建会覆盖资产
-- `tag` 输入可选：留空自动生成（日期取上游 commit 的 UTC 日期，plain / audit / full 无论如何排队都得到同一个 tag），填了则用你的 tag
+- `tag` 输入可选：留空自动生成（日期取上游 commit 的 UTC 日期；由 prepare job 统一解析一次，所有变体共用），填了则用你的 tag
 - 修改 `.md` 或工作流文件本身不会触发构建
-- plain / audit / full 的**发布阶段共享并发锁串行执行**：先完成的一方先建 Release，后完成的一方在锁内下载 Release 现有资产、合并生成 notes 再写回，避免互相覆盖；只保留最新 **3 份** Release（按 Release 实际发布时间清理，自定义 tag 的 Release 也计入）
+- 工作流内分三个 job：`prepare` 解析上游提交并预检 feed pin → `build`（matrix: plain / audit / full）并行编译 → `publish` 一次上传所有已成功变体的 zip、生成 notes；只保留最新 **3 份** Release（按 Release 实际发布时间清理，自定义 tag 的 Release 也计入）
 
 ## 产物
 
@@ -67,11 +69,11 @@ TTL 刷机教程与分区说明见上游 [`docs/README.md`](https://github.com/f
 ## 注意
 
 - 免费 runner（2 核 / 14 GB 可用）单次编译约 1–1.5 小时，`timeout-minutes: 355`。
-- `dl/` 与 `.ccache` 均做了 actions/cache（ccache 上限 2G，plain / audit / full 共享同机型缓存），第二次起编译明显变快；发布阶段会自动清理旧缓存，按分组各保留最新 1 份（`dl` 按机型+变体、`ccache` 按机型）。
+- `dl/` 与 `.ccache` 均做了 actions/cache（ccache 上限 2G，`dl` 与 `ccache` 均按机型+变体分组，同变体复用缓存），第二次起编译明显变快；发布阶段会自动清理旧缓存，按分组各保留最新 1 份。
 - 本仓库不保存任何账号密码，属于纯公开构建配置。
 
 ## 补发 Release
 
 若某次构建成功但发布步骤失败/被跳过，用 `Backfill release from artifact` 工作流：
 需填写 4 个必填项：该次 run 的 **run id**（不是 run number）、Release tag、机型展示名 `device_label`（如 `SG350H`）、机型代号 `device`（如 `star_sg350h`），runner 会把那次 artifact 直接发成 Release。
-上游 `sha` / 版本号优先取自产物里的 meta JSON；若目标 Release 已存在，会先拉取其现有资产再重写 notes，不会丢掉另一变体的记录（发布锁与常规构建共用，避免并发写）。
+上游 `sha` / 版本号优先取自产物里的 meta JSON；若目标 Release 已存在，会先拉取其现有资产再重写 notes，不会丢掉其它变体的记录（发布 job 仍持有 `publish-star_sg350h` 锁，与补发流程共用，避免并发写）。
