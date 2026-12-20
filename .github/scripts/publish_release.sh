@@ -72,6 +72,16 @@ while read -r asset; do
   fi
 done <<< "$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')"
 
+# 清理已下线旧变体（audit / full-mwan3）遗留的 zip：现在工作流只构建 plain / full
+while read -r asset; do
+  [ -n "$asset" ] || continue
+  case "$asset" in
+    *-audit.zip|*-full-mwan3.zip)
+      echo "删除已下线旧变体附件: $asset"
+      gh release delete-asset "$TAG" "$asset" --repo "$REPO" --yes ;;
+  esac
+done <<< "$(gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name')"
+
 # 从 Release 拉回全部资产（自己刚上传的 + 之前已存在的），notes 按真实资产生成
 mkdir -p reltmp
 gh release download "$TAG" --repo "$REPO" --dir reltmp --clobber

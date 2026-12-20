@@ -168,7 +168,7 @@ def main() -> int:
     has_plain = "plain" in variants
     variant_names: list[str] = []
     if has_plain:
-        variant_names.append("plain 上游默认 + 审计版")
+        variant_names.append("plain 上游默认 + 审计 2 包")
     if has_full:
         variant_names.append("full 含插件版")
     variant_desc = " + ".join(variant_names)
