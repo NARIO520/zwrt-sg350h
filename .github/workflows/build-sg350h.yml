@@ -12,7 +12,7 @@ name: Build ZWRT SG350H
 #   luci-app-flowproxy                                      package/fxfall/luci-app-flowproxy
 #   mcfast                                                  package/network/services/mcfast
 #   luci-app-lumen                                          package/fxfall/luci-app-lumen
-#   luci-app-zte-mesh (+ zte-meshd)                         package/zte/
+#   luci-app-zmesh (+ zmeshd)                               package/fxfall/zmesh/
 #   luci-app-zte-audit (+ zte-audit)                        package/zte/
 #   关键配置：BPF 工具链用宿主机 LLVM（CONFIG_BPF_TOOLCHAIN_HOST），否则默认会源码编译 LLVM（mcfast 需要）
 #
@@ -333,8 +333,8 @@ jobs:
           CONFIG_PACKAGE_luci-app-flowproxy=y
           CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
-          CONFIG_PACKAGE_luci-app-zte-mesh=y
-          CONFIG_PACKAGE_zte-meshd=y
+          CONFIG_PACKAGE_luci-app-zmesh=y
+          CONFIG_PACKAGE_zmeshd=y
           CONFIG_PACKAGE_luci-app-zte-audit=y
           CONFIG_PACKAGE_zte-audit=y
           EOF
@@ -352,8 +352,8 @@ jobs:
               CONFIG_PACKAGE_luci-app-flowproxy \
               CONFIG_PACKAGE_mcfast \
               CONFIG_PACKAGE_luci-app-lumen \
-              CONFIG_PACKAGE_luci-app-zte-mesh \
-              CONFIG_PACKAGE_zte-meshd \
+              CONFIG_PACKAGE_luci-app-zmesh \
+              CONFIG_PACKAGE_zmeshd \
               CONFIG_PACKAGE_luci-app-zte-audit \
               CONFIG_PACKAGE_zte-audit \
               CONFIG_BPF_TOOLCHAIN_HOST \
@@ -404,8 +404,8 @@ jobs:
           CONFIG_PACKAGE_luci-app-flowproxy=y
           CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
-          CONFIG_PACKAGE_luci-app-zte-mesh=y
-          CONFIG_PACKAGE_zte-meshd=y
+          CONFIG_PACKAGE_luci-app-zmesh=y
+          CONFIG_PACKAGE_zmeshd=y
           CONFIG_PACKAGE_luci-app-zte-audit=y
           CONFIG_PACKAGE_zte-audit=y
           EOF
@@ -464,7 +464,7 @@ jobs:
             exit 1
           fi
           cat "$man"
-          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy mcfast luci-app-lumen luci-app-zte-mesh zte-meshd luci-app-zte-audit zte-audit; do
+          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy mcfast luci-app-lumen luci-app-zmesh zmeshd luci-app-zte-audit zte-audit; do
             if grep -qE "^${p} " "$man"; then
               echo "OK   镜像包含 $p"
             else
