@@ -6,7 +6,7 @@ name: Build ZWRT SG350H
 # plain（matrix: plain）—— 纯上游编译：克隆 fxfall/ZWRT，不打补丁、不注入 files/、不改源码，
 #   只用 .config 选机型并追加 2 个审计包（luci-app-zte-audit + zte-audit），
 #   生成 sysupgrade.bin + initramfs.itb，编译后校验 manifest 含这两个包。
-# full（matrix: full）—— 在纯上游源码上编入 7 组插件（16 个包），不修改任何上游文件：
+# full（matrix: full）—— 在纯上游源码上编入 7 组插件（17 个包），不修改任何上游文件：
 #   luci-app-zte-iptv (+ zte-iptv-omcproxy / zte-iptv-msd)  package/zte/
 #   luci-app-prism                                          package/fxfall/luci-app-prism
 #   luci-app-flowproxy                                      package/fxfall/luci-app-flowproxy
@@ -14,6 +14,7 @@ name: Build ZWRT SG350H
 #   luci-app-lumen                                          package/fxfall/luci-app-lumen
 #   luci-app-zmesh (+ zmeshd)                               package/fxfall/zmesh/
 #   zmesh-agent                                             package/fxfall/zmesh-agent/
+#   wpad-openssl                                            package/network/services/hostapd
 #   prplmesh (+ prplmesh-helper)                            package/fxfall/zmesh-prplmesh/
 #   luci-app-zte-audit (+ zte-audit)                        package/zte/
 #   关键配置：BPF 工具链用宿主机 LLVM（CONFIG_BPF_TOOLCHAIN_HOST），否则默认会源码编译 LLVM（mcfast 需要）
@@ -327,7 +328,7 @@ jobs:
           CONFIG_CCACHE=y
           CONFIG_BPF_TOOLCHAIN_HOST=y
 
-          # 插件（16 个包）
+          # 插件（17 个包）
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_zte-iptv-omcproxy=y
           CONFIG_PACKAGE_zte-iptv-msd=y
@@ -342,6 +343,7 @@ jobs:
           CONFIG_PACKAGE_zmesh-agent=y
           CONFIG_PACKAGE_prplmesh=y
           CONFIG_PACKAGE_prplmesh-helper=y
+          CONFIG_PACKAGE_wpad-openssl=y
           CONFIG_PACKAGE_luci-app-zte-audit=y
           CONFIG_PACKAGE_zte-audit=y
           EOF
@@ -366,6 +368,7 @@ jobs:
               CONFIG_PACKAGE_zmesh-agent \
               CONFIG_PACKAGE_prplmesh \
               CONFIG_PACKAGE_prplmesh-helper \
+              CONFIG_PACKAGE_wpad-openssl \
               CONFIG_PACKAGE_luci-app-zte-audit \
               CONFIG_PACKAGE_zte-audit \
               CONFIG_BPF_TOOLCHAIN_HOST \
@@ -408,7 +411,7 @@ jobs:
           # 的「源码编译 LLVM」（USE_LLVM_BUILD），多花一小时且吃磁盘
           CONFIG_BPF_TOOLCHAIN_HOST=y
 
-          # 插件（16 个包）
+          # 插件（17 个包）
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_zte-iptv-omcproxy=y
           CONFIG_PACKAGE_zte-iptv-msd=y
@@ -423,6 +426,7 @@ jobs:
           CONFIG_PACKAGE_zmesh-agent=y
           CONFIG_PACKAGE_prplmesh=y
           CONFIG_PACKAGE_prplmesh-helper=y
+          CONFIG_PACKAGE_wpad-openssl=y
           CONFIG_PACKAGE_luci-app-zte-audit=y
           CONFIG_PACKAGE_zte-audit=y
           EOF
@@ -473,7 +477,7 @@ jobs:
         if: matrix.variant == 'full'
         working-directory: ZWRT
         run: |
-          # README 约定：16 个包缺一即失败（不再只打 warning）
+          # README 约定：17 个包缺一即失败（不再只打 warning）
           man=$(find bin/targets -type f -name '*.manifest' ! -path '*/packages/*' | head -1)
           echo "manifest: $man"
           if [ -z "$man" ]; then
@@ -481,7 +485,7 @@ jobs:
             exit 1
           fi
           cat "$man"
-          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy mcfast luci-app-lumen luci-app-zmesh zmeshd zmeshd-ir zmesh-ctl zmesh-agent prplmesh prplmesh-helper luci-app-zte-audit zte-audit; do
+          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy mcfast luci-app-lumen luci-app-zmesh zmeshd zmeshd-ir zmesh-ctl zmesh-agent prplmesh prplmesh-helper wpad-openssl luci-app-zte-audit zte-audit; do
             if grep -qE "^${p} " "$man"; then
               echo "OK   镜像包含 $p"
             else
