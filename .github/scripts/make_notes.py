@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成 ZWRT Release 说明（单机型：plain / audit / full 变体共用同一 Release）。
+"""生成 ZWRT Release 说明（单机型：plain / full 变体共用同一 Release）。
 
 由构建 workflow 的 publish 步骤调用（合并工作流后一次发布全部已成功变体）：
 - --meta    产物目录中任一变体的 meta JSON（仅用于版本号等字段）
@@ -165,13 +165,10 @@ def main() -> int:
 
     variants = {classify(i["name"]) for i in images}
     has_full = "full" in variants
-    has_audit = "audit" in variants
     has_plain = "plain" in variants
     variant_names: list[str] = []
     if has_plain:
-        variant_names.append("plain 上游默认版")
-    if has_audit:
-        variant_names.append("audit 审计增强版")
+        variant_names.append("plain 上游默认 + 审计版")
     if has_full:
         variant_names.append("full 含插件版")
     variant_desc = " + ".join(variant_names)
@@ -216,15 +213,12 @@ def main() -> int:
         "`nf_flow_table → fnoffload → npu` 三层硬件加速、ZFP 四分区微码、zte-core 7 包解耦）"
     )
     lines.append(f"- 基线：ImmortalWrt `openwrt-{base_ver}`，内核 Linux {kernel_ver}")
-    lines.append("- 源码零改动：仅选择机型（plain）或追加插件（audit 2 个包 / full 11 个包）")
+    lines.append("- 源码零改动：仅选择机型并追加审计插件（plain 2 个包）或追加插件（full 11 个包）")
     lines.append("")
     lines.append("### 插件信息")
     lines.append("")
     if has_plain:
-        lines.append("**plain 版**（默认文件名）：上游默认，无额外插件。")
-        lines.append("")
-    if has_audit:
-        lines.append("**audit 版**（文件名带 `-audit` 后缀）：在 plain 版基础上仅追加审计插件（2 个包）：")
+        lines.append("**plain 版**（默认文件名）：上游默认 + 审计插件（2 个包）：")
         lines.append("")
         lines.append(f"- {PLUGIN_GROUPS[-1]}")
         lines.append("")
@@ -236,9 +230,6 @@ def main() -> int:
     if not has_plain:
         lines.append("> 本次 Release 暂未包含 plain 版固件（plain 构建可能尚未完成或失败）。")
         lines.append("")
-    if not has_audit:
-        lines.append("> 本次 Release 暂未包含 audit 版固件（audit 构建可能尚未完成或失败）。")
-        lines.append("")
     if not has_full:
         lines.append("> 本次 Release 暂未包含 full 版固件（full 构建可能尚未完成或失败）。")
         lines.append("")
@@ -247,7 +238,7 @@ def main() -> int:
     lines.append(assets)
     lines.append("")
     lines.append('每个版本（变体）打成一个压缩包，内含固件、`manifest`、`profiles.json` 与 `sha256sums`；解压后可在该目录执行 `sha256sum -c sha256sums` 校验。')
-    lines.append("`*sysupgrade.bin` 用于网页升级，`*initramfs.itb` 用于 TTL/TFTP 内存引导救砖（仅 plain 版提供，audit / full 版不含）。")
+    lines.append("`*sysupgrade.bin` 用于网页升级，`*initramfs.itb` 用于 TTL/TFTP 内存引导救砖（仅 plain 版提供，full 版不含）。")
     lines.append("")
     lines.append("### 压缩包校验（sha256）")
     lines.append("")
