@@ -204,14 +204,31 @@ jobs:
         working-directory: ZWRT
         run: |
           # 上游无 tag/VERSION 文件：next 分支即 ZWRT v4.0（ZFP V4.0）架构。
-          # 从 README 提取版本号与内核版本，失败则回退默认值。
+          # 内核版本优先取 target/linux/generic/kernel-7.x，再回退 README，失败则用默认值。
           ZWRT_VER=$(grep -oP 'ZWRT v\K[0-9]+\.[0-9]+' README.md | head -1 || true)
-          KERNEL_VER=$(grep -oP 'Linux \K[0-9]+\.[0-9]+\.[0-9]+' README.md | head -1 || true)
           BASE_VER=$(grep -oP 'openwrt-\K[0-9]+\.[0-9]+' README.md | head -1 || true)
+
+          KERNEL_VER=""
+          KERNEL_PATCHVER=$(grep -m1 -oP '^KERNEL_PATCHVER:=\K[0-9]+\.[0-9]+' target/linux/zte/Makefile 2>/dev/null || true)
+          KERNEL_DETAILS="target/linux/generic/kernel-${KERNEL_PATCHVER}"
+          if [ -n "$KERNEL_PATCHVER" ] && [ -f "$KERNEL_DETAILS" ]; then
+            # 文件内格式：LINUX_VERSION-7.3 = .10（拼出 7.3.10）
+            KERNEL_VER=$(tr -d '\r' < "$KERNEL_DETAILS" \
+              | sed -n 's/^LINUX_VERSION-\([0-9][0-9.]*\)[[:space:]]*=[[:space:]]*\(\.[0-9][0-9]*\).*/\1\2/p' | head -1 || true)
+            # 若版本行格式变化，退而取 hash 键名：LINUX_KERNEL_HASH-7.3.10 = ...
+            if [ -z "$KERNEL_VER" ]; then
+              KERNEL_VER=$(tr -d '\r' < "$KERNEL_DETAILS" \
+                | sed -n 's/^LINUX_KERNEL_HASH-\([0-9][0-9.]*\.[0-9][0-9]*\)[[:space:]]*=.*/\1/p' | head -1 || true)
+            fi
+          fi
+          # README 兜底（兼容 Markdown 反引号/空格，如 “（Linux `7.3.10`）”）
+          if [ -z "$KERNEL_VER" ]; then
+            KERNEL_VER=$(grep -m1 -oP 'Linux[[:space:]]+`?\K[0-9]+\.[0-9]+\.[0-9]+' README.md | head -1 || true)
+          fi
           echo "ZWRT_VER=${ZWRT_VER:-4.0}" >> "$GITHUB_ENV"
-          echo "KERNEL_VER=${KERNEL_VER:-7.3.9}" >> "$GITHUB_ENV"
+          echo "KERNEL_VER=${KERNEL_VER:-7.3.10}" >> "$GITHUB_ENV"
           echo "BASE_VER=${BASE_VER:-25.12}" >> "$GITHUB_ENV"
-          echo "上游版本: ZWRT ${ZWRT_VER:-4.0} / ImmortalWrt ${BASE_VER:-25.12} / Linux ${KERNEL_VER:-7.3.9}"
+          echo "上游版本: ZWRT ${ZWRT_VER:-4.0} / ImmortalWrt ${BASE_VER:-25.12} / Linux ${KERNEL_VER:-7.3.10}"
 
       - name: Update and install feeds
         working-directory: ZWRT

@@ -175,7 +175,7 @@ def main() -> int:
 
     zwrt_ver = meta.get("zwrt_version") or "4.0"
     base_ver = meta.get("base_version") or "25.12"
-    kernel_ver = meta.get("kernel_version") or "7.3.8"
+    kernel_ver = meta.get("kernel_version") or "7.3.10"
 
     assets = "\n".join(
         f"- `{i['name']}`（{human_size(i['size'])}）"
