@@ -4,8 +4,8 @@ name: Build ZWRT SG350H
 # 最后统一发布到同一个 Release。
 #
 # plain（matrix: plain）—— 纯上游编译：克隆 fxfall/ZWRT，不打补丁、不注入 files/、不改源码，
-#   只用 .config 选机型并追加 2 个审计包（luci-app-zte-audit + zte-audit），
-#   生成 sysupgrade.bin + initramfs.itb，编译后校验 manifest 含这两个包。
+#   只用 .config 选机型并追加审计 2 包 + 频率调节（luci-app-zte-oc，共 3 个包），
+#   生成 sysupgrade.bin + initramfs.itb，编译后校验 manifest 含这三个包。
 # full（matrix: full）—— 在纯上游源码上编入 8 组插件（14 个包），不修改任何上游文件：
 #   luci-app-zte-iptv (+ zte-iptv-omcproxy / zte-iptv-msd)  package/zte/
 #   luci-app-prism                                          package/fxfall/luci-app-prism
@@ -260,7 +260,7 @@ jobs:
         working-directory: ZWRT
         run: |
           set -o pipefail
-          # 在纯上游配置上仅追加 2 个审计包（luci-app-zte-audit 依赖 zte-audit）。
+          # 在纯上游配置上仅追加审计 2 包（luci-app-zte-audit 依赖 zte-audit）与 luci-app-zte-oc。
           # 上游树有约 170 条 Kconfig 递归依赖，prompt 偶尔被隐藏，所以 defconfig 带一次重试。
           cat > .config <<EOF
           CONFIG_TARGET_zte=y
@@ -271,20 +271,22 @@ jobs:
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
 
-          # 审计插件（仅此 2 个包，其余配置与上游默认一致）
+          # 附加插件（仅此 3 个包：审计 2 包 + 频率调节，其余配置与上游默认一致）
+          CONFIG_PACKAGE_luci-app-zte-oc=y
           CONFIG_PACKAGE_luci-app-zte-audit=y
           CONFIG_PACKAGE_zte-audit=y
           EOF
 
           check() {
             echo "--- 关键符号"
-            grep -E '^CONFIG_(TARGET_zte|TARGET_zte_zx279133_DEVICE|TARGET_ROOTFS_INITRAMFS|DEVEL|CCACHE|PACKAGE_luci-app-zte-audit|PACKAGE_zte-audit)' .config | sort
+            grep -E '^CONFIG_(TARGET_zte|TARGET_zte_zx279133_DEVICE|TARGET_ROOTFS_INITRAMFS|DEVEL|CCACHE|PACKAGE_luci-app-zte-audit|PACKAGE_zte-audit|PACKAGE_luci-app-zte-oc)' .config | sort
             echo "--- 逐个校验"
             FAIL=0
             for sym in \
               CONFIG_TARGET_zte_zx279133_DEVICE_${DEVICE} \
               CONFIG_TARGET_ROOTFS_INITRAMFS \
               CONFIG_CCACHE \
+              CONFIG_PACKAGE_luci-app-zte-oc \
               CONFIG_PACKAGE_luci-app-zte-audit \
               CONFIG_PACKAGE_zte-audit
             do
@@ -311,6 +313,7 @@ jobs:
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
+          CONFIG_PACKAGE_luci-app-zte-oc=y
           CONFIG_PACKAGE_luci-app-zte-audit=y
           CONFIG_PACKAGE_zte-audit=y
           EOF
@@ -462,7 +465,7 @@ jobs:
         if: matrix.variant == 'plain'
         working-directory: ZWRT
         run: |
-          # plain 版约定：2 个审计包必须进镜像，缺一即失败
+          # plain 版约定：审计 2 包 + luci-app-zte-oc 必须进镜像，缺一即失败
           man=$(find bin/targets -type f -name '*.manifest' ! -path '*/packages/*' | head -1)
           echo "manifest: $man"
           if [ -z "$man" ]; then
@@ -470,7 +473,7 @@ jobs:
             exit 1
           fi
           cat "$man"
-          for p in luci-app-zte-audit zte-audit; do
+          for p in luci-app-zte-audit zte-audit luci-app-zte-oc; do
             if grep -qE "^${p} " "$man"; then
               echo "OK   镜像包含 $p"
             else

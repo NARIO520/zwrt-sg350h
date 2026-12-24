@@ -20,12 +20,12 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 
 | 变体 | 内容 | Release tag |
 |---|---|---|
-| plain | 上游默认配置 + 审计插件（2 个包） | `zwrt-SG350H-<上游提交日期>-<sha>` |
+| plain | 上游默认配置 + 审计插件 + 频率调节（3 个包） | `zwrt-SG350H-<上游提交日期>-<sha>` |
 | full | 额外编入 8 组插件（14 个包） | 同 plain（共用同一 tag / Release） |
 
 两套固件**合并发布到同一个 Release**：plain 为原名，full 版文件名带 `-full` 后缀，可按需选刷。两个变体互不影响：某个变体失败时，已成功的变体仍会正常发布。
 
-**plain 版** = 上游默认配置 + 仅 `luci-app-zte-audit` + `zte-audit` 这 1 组 2 个包（配置里除这两个包外与上游默认完全一致，仍生成 `initramfs.itb`；编译后校验 manifest 中包含这两个包，缺一即失败）。
+**plain 版** = 上游默认配置 + 仅 `luci-app-zte-audit` + `zte-audit` + `luci-app-zte-oc` 这 3 个包（配置里除这三个包外与上游默认完全一致，仍生成 `initramfs.itb`；编译后校验 manifest 中包含这三个包，缺一即失败）。
 
 **full 版额外编入的 8 组插件**（14 个包，都是上游树内置包，无 feed、无源码改动）：
 
@@ -57,7 +57,7 @@ full 版为支持 eBPF（mcfast）额外启用宿主 LLVM 工具链（不再启�
   - 压缩包内含：`*squashfs-sysupgrade*.bin`、`*initramfs.itb`（**仅 plain 版提供**，full 版不含）、`*.manifest`、`profiles.json`、`sha256sums`
 - 解压后在该目录执行 `sha256sum -c sha256sums` 即可校验固件、manifest 与 profiles.json（`sha256sums` 按最终文件名重新生成）
 
-Release notes 含版本说明（ZWRT 版本 / ImmortalWrt 基线 / 内核）、插件信息（plain 含 2 个审计包、full 含 8 组共 14 个包，按实际发布的变体动态生成）与压缩包 sha256 校验值。
+Release notes 含版本说明（ZWRT 版本 / ImmortalWrt 基线 / 内核）、插件信息（plain 含 3 个包（审计 2 包 + 频率调节）、full 含 8 组共 14 个包，按实际发布的变体动态生成）与压缩包 sha256 校验值。
 
 Actions artifact 名为 `zwrt-SG350H-{plain,full}-<上游短 SHA>`，Release tag 为 `zwrt-SG350H-<上游提交日期>-<上游短 SHA>`。
 

@@ -169,7 +169,7 @@ def main() -> int:
     has_plain = "plain" in variants
     variant_names: list[str] = []
     if has_plain:
-        variant_names.append("plain 上游默认 + 审计 2 包")
+        variant_names.append("plain 上游默认 + 审计 2 包 + 频率调节")
     if has_full:
         variant_names.append("full 含插件版")
     variant_desc = " + ".join(variant_names)
@@ -214,13 +214,14 @@ def main() -> int:
         "`nf_flow_table → fnoffload → npu` 三层硬件加速、ZFP 四分区微码、zte-core 7 包解耦）"
     )
     lines.append(f"- 基线：ImmortalWrt `openwrt-{base_ver}`，内核 Linux {kernel_ver}")
-    lines.append("- 源码零改动：仅选择机型并追加审计插件（plain 2 个包）或追加插件（full 14 个包）")
+    lines.append("- 源码零改动：仅选择机型并追加审计与频率调节（plain 3 个包）或追加插件（full 14 个包）")
     lines.append("")
     lines.append("### 插件信息")
     lines.append("")
     if has_plain:
-        lines.append("**plain 版**（默认文件名）：上游默认 + 审计插件（2 个包）：")
+        lines.append("**plain 版**（默认文件名）：上游默认 + 审计插件 + 频率调节（3 个包）：")
         lines.append("")
+        lines.append(f"- {PLUGIN_GROUPS[-2]}")
         lines.append(f"- {PLUGIN_GROUPS[-1]}")
         lines.append("")
     if has_full:
