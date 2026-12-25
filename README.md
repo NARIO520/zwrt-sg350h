@@ -25,7 +25,7 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 
 两套固件**合并发布到同一个 Release**：plain 为原名，full 版文件名带 `-full` 后缀，可按需选刷。两个变体互不影响：某个变体失败时，已成功的变体仍会正常发布。
 
-**plain 版** = 上游默认配置 + 仅 `luci-app-zte-audit` + `zte-audit` + `luci-app-zte-oc` 这 3 个包（配置里除这三个包外与上游默认完全一致，仍生成 `initramfs.itb`；编译后校验 manifest 中包含这三个包，缺一即失败）。
+**plain 版** = 上游默认配置 + 仅 `luci-app-zte-audit` + `zte-audit` + `luci-app-zte-oc` 这 3 个包（配置里除这三个包外与上游默认完全一致，仍生成 `initramfs.itb`；编译后校验 manifest 中包含这三个包及其中文翻译包 `luci-i18n-zte-oc-zh-cn`，缺一即失败）。
 
 **full 版额外编入的 8 组插件**（14 个包，都是上游树内置包，无 feed、无源码改动）：
 
@@ -35,11 +35,11 @@ GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **
 - `mcfast` — 组播入口 eBPF 快转
 - `luci-app-lumen` — 轻量纯 C 边缘网关（DNS/DDNS/ACME/TLS 反代/中继）
 - `luci-app-zmesh` + `zmeshd` + `zmeshd-ir` + `zmesh-ctl` — ZMesh 控制面（原厂/零注入 EasyMesh / AiMesh / QWRT 纳管 / FTTR 零配置）
-- `luci-app-zte-oc` — ZX279133 NPU / CCI / NPPT 频率调节（运行时超频，带 20 秒确认/回滚与开机崩溃哨兵）
+- `luci-app-zte-oc` + `luci-i18n-zte-oc-zh-cn` — ZX279133 NPU / CCI / NPPT 频率调节（运行时超频，带 20 秒确认/回滚与开机崩溃哨兵；含简体中文翻译）
 - `luci-app-zte-audit` + `zte-audit` — NPU 协调 L7 行为审计（QUICv2 数据面 / SQM mark / 流式快照）
 
 full 版为支持 eBPF（mcfast）额外启用宿主 LLVM 工具链（不再启用内核 BTF）；
-编译后会校验 manifest 中 14 个包全部进镜像，缺一即失败。
+编译后会校验 manifest 中 14 个包全部进镜像（另含中文翻译 `luci-i18n-zte-oc-zh-cn`），缺一即失败。
 
 ## 触发方式
 

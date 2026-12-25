@@ -5,7 +5,7 @@ name: Build ZWRT SG350H
 #
 # plain（matrix: plain）—— 纯上游编译：克隆 fxfall/ZWRT，不打补丁、不注入 files/、不改源码，
 #   只用 .config 选机型并追加审计 2 包 + 频率调节（luci-app-zte-oc，共 3 个包），
-#   生成 sysupgrade.bin + initramfs.itb，编译后校验 manifest 含这三个包。
+#   生成 sysupgrade.bin + initramfs.itb，另含其中文翻译包 luci-i18n-zte-oc-zh-cn；编译后一并校验。
 # full（matrix: full）—— 在纯上游源码上编入 8 组插件（14 个包），不修改任何上游文件：
 #   luci-app-zte-iptv (+ zte-iptv-omcproxy / zte-iptv-msd)  package/zte/
 #   luci-app-prism                                          package/fxfall/luci-app-prism
@@ -271,15 +271,16 @@ jobs:
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
 
-          # 附加插件（仅此 3 个包：审计 2 包 + 频率调节，其余配置与上游默认一致）
+          # 附加插件（仅此 3 个包：审计 2 包 + 频率调节；另加中文翻译 luci-i18n-zte-oc-zh-cn，其余配置与上游默认一致）
           CONFIG_PACKAGE_luci-app-zte-oc=y
+          CONFIG_PACKAGE_luci-i18n-zte-oc-zh-cn=y
           CONFIG_PACKAGE_luci-app-zte-audit=y
           CONFIG_PACKAGE_zte-audit=y
           EOF
 
           check() {
             echo "--- 关键符号"
-            grep -E '^CONFIG_(TARGET_zte|TARGET_zte_zx279133_DEVICE|TARGET_ROOTFS_INITRAMFS|DEVEL|CCACHE|PACKAGE_luci-app-zte-audit|PACKAGE_zte-audit|PACKAGE_luci-app-zte-oc)' .config | sort
+            grep -E '^CONFIG_(TARGET_zte|TARGET_zte_zx279133_DEVICE|TARGET_ROOTFS_INITRAMFS|DEVEL|CCACHE|PACKAGE_luci-app-zte-audit|PACKAGE_zte-audit|PACKAGE_luci-app-zte-oc|PACKAGE_luci-i18n-zte-oc-zh-cn)' .config | sort
             echo "--- 逐个校验"
             FAIL=0
             for sym in \
@@ -287,6 +288,7 @@ jobs:
               CONFIG_TARGET_ROOTFS_INITRAMFS \
               CONFIG_CCACHE \
               CONFIG_PACKAGE_luci-app-zte-oc \
+              CONFIG_PACKAGE_luci-i18n-zte-oc-zh-cn \
               CONFIG_PACKAGE_luci-app-zte-audit \
               CONFIG_PACKAGE_zte-audit
             do
@@ -314,6 +316,7 @@ jobs:
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
           CONFIG_PACKAGE_luci-app-zte-oc=y
+          CONFIG_PACKAGE_luci-i18n-zte-oc-zh-cn=y
           CONFIG_PACKAGE_luci-app-zte-audit=y
           CONFIG_PACKAGE_zte-audit=y
           EOF
@@ -359,6 +362,7 @@ jobs:
           CONFIG_PACKAGE_zmeshd-ir=y
           CONFIG_PACKAGE_zmesh-ctl=y
           CONFIG_PACKAGE_luci-app-zte-oc=y
+          CONFIG_PACKAGE_luci-i18n-zte-oc-zh-cn=y
           CONFIG_PACKAGE_luci-app-zte-audit=y
           CONFIG_PACKAGE_zte-audit=y
           EOF
@@ -381,6 +385,7 @@ jobs:
               CONFIG_PACKAGE_zmeshd-ir \
               CONFIG_PACKAGE_zmesh-ctl \
               CONFIG_PACKAGE_luci-app-zte-oc \
+              CONFIG_PACKAGE_luci-i18n-zte-oc-zh-cn \
               CONFIG_PACKAGE_luci-app-zte-audit \
               CONFIG_PACKAGE_zte-audit \
               CONFIG_BPF_TOOLCHAIN_HOST \
@@ -436,6 +441,7 @@ jobs:
           CONFIG_PACKAGE_zmeshd-ir=y
           CONFIG_PACKAGE_zmesh-ctl=y
           CONFIG_PACKAGE_luci-app-zte-oc=y
+          CONFIG_PACKAGE_luci-i18n-zte-oc-zh-cn=y
           CONFIG_PACKAGE_luci-app-zte-audit=y
           CONFIG_PACKAGE_zte-audit=y
           EOF
@@ -465,7 +471,7 @@ jobs:
         if: matrix.variant == 'plain'
         working-directory: ZWRT
         run: |
-          # plain 版约定：审计 2 包 + luci-app-zte-oc 必须进镜像，缺一即失败
+          # plain 版约定：审计 2 包 + luci-app-zte-oc（含中文翻译 luci-i18n-zte-oc-zh-cn）必须进镜像，缺一即失败
           man=$(find bin/targets -type f -name '*.manifest' ! -path '*/packages/*' | head -1)
           echo "manifest: $man"
           if [ -z "$man" ]; then
@@ -473,7 +479,7 @@ jobs:
             exit 1
           fi
           cat "$man"
-          for p in luci-app-zte-audit zte-audit luci-app-zte-oc; do
+          for p in luci-app-zte-audit zte-audit luci-app-zte-oc luci-i18n-zte-oc-zh-cn; do
             if grep -qE "^${p} " "$man"; then
               echo "OK   镜像包含 $p"
             else
@@ -494,7 +500,7 @@ jobs:
             exit 1
           fi
           cat "$man"
-          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy mcfast luci-app-lumen luci-app-zmesh zmeshd zmeshd-ir zmesh-ctl luci-app-zte-oc luci-app-zte-audit zte-audit; do
+          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy mcfast luci-app-lumen luci-app-zmesh zmeshd zmeshd-ir zmesh-ctl luci-app-zte-oc luci-i18n-zte-oc-zh-cn luci-app-zte-audit zte-audit; do
             if grep -qE "^${p} " "$man"; then
               echo "OK   镜像包含 $p"
             else
