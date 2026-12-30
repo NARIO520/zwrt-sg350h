@@ -106,7 +106,7 @@ jobs:
               "device": device,
               "variant": "backfill",
               "upstream": "fxfall/ZWRT",
-              "upstream_ref": "next",
+              "upstream_ref": "master",
               "upstream_sha": "",
               "images": images,
           }
@@ -127,7 +127,7 @@ jobs:
               return text
 
           print("META_UPSTREAM=" + clean(m.get("upstream"), "fxfall/ZWRT"))
-          print("META_UPSTREAM_REF=" + clean(m.get("upstream_ref"), "next"))
+          print("META_UPSTREAM_REF=" + clean(m.get("upstream_ref"), "master"))
           print("META_UPSTREAM_SHA=" + clean(m.get("upstream_sha"), ""))
           PY
 

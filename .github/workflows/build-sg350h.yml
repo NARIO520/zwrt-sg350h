@@ -48,7 +48,7 @@ env:
   DEVICE: star_sg350h
   DEVICE_LABEL: SG350H
   UPSTREAM: fxfall/ZWRT
-  UPSTREAM_REF: next
+  UPSTREAM_REF: master
   # ccache 编译缓存（参见 fxfall/ZWRT#269）
   CCACHE_COMPILERCHECK: content
   CCACHE_SLOPPINESS: file_macro,locale,time_macros
@@ -204,7 +204,7 @@ jobs:
       - name: Detect upstream version
         working-directory: ZWRT
         run: |
-          # 上游无 tag/VERSION 文件：next 分支即 ZWRT v4.0（ZFP V4.0）架构。
+          # 上游无 tag/VERSION 文件：默认分支 master 即 ZWRT v4.0（NNP 架构）。
           # 内核版本优先取 target/linux/generic/kernel-7.x，再回退 README，失败则用默认值。
           ZWRT_VER=$(grep -oP 'ZWRT v\K[0-9]+\.[0-9]+' README.md | head -1 || true)
           BASE_VER=$(grep -oP 'openwrt-\K[0-9]+\.[0-9]+' README.md | head -1 || true)

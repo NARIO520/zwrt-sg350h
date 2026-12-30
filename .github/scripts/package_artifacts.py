@@ -73,7 +73,7 @@ def main() -> int:
         "device": args.device,
         "variant": args.variant,
         "upstream": os.environ.get("UPSTREAM", "fxfall/ZWRT"),
-        "upstream_ref": os.environ.get("UPSTREAM_REF", "next"),
+        "upstream_ref": os.environ.get("UPSTREAM_REF", "master"),
         "upstream_sha": os.environ.get("UPSTREAM_SHA", ""),
         "zwrt_version": os.environ.get("ZWRT_VER", ""),
         "base_version": os.environ.get("BASE_VER", ""),

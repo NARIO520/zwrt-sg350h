@@ -15,7 +15,7 @@ notes 按 --dist 与 --other 中实际存在的资产动态生成：
         --dist out --other reltmp \
         --device-label SG350H --device star_sg350h \
         --tag zwrt-SG350H-20261214-68d00b7e \
-        --upstream fxfall/ZWRT --upstream-ref next --upstream-sha 68d00b7e \
+        --upstream fxfall/ZWRT --upstream-ref master --upstream-sha 68d00b7e \
         --run-url https://github.com/.../actions/runs/123 --run-number 7 \
         --output notes.md
 """
@@ -138,7 +138,7 @@ def main() -> int:
     ap.add_argument("--device", required=True)
     ap.add_argument("--tag", required=True, help="Release tag（写入说明表格）")
     ap.add_argument("--upstream", default="fxfall/ZWRT")
-    ap.add_argument("--upstream-ref", default="next")
+    ap.add_argument("--upstream-ref", default="master")
     ap.add_argument("--upstream-sha", default="")
     ap.add_argument("--run-url", default="")
     ap.add_argument("--run-number", default="")
@@ -209,10 +209,18 @@ def main() -> int:
     lines.append("")
     lines.append("### 版本说明")
     lines.append("")
-    lines.append(
-        f"- 上游分支 `{args.upstream_ref}`（ZWRT {zwrt_ver} / ZFP {zwrt_ver} 架构："
-        "`nf_flow_table → fnoffload → npu` 三层硬件加速、ZFP 四分区微码、zte-core 7 包解耦）"
-    )
+    if args.upstream_ref in ("master", "nnp"):
+        branch_desc = (
+            f"- 上游分支 `{args.upstream_ref}`（ZWRT {zwrt_ver} · NNP 原生 NPU 可编程微码架构："
+            "全开源 `nnp.bin` 微码 + 单体 `kmod-nnp` 驱动，"
+            "`nf_flow_table → direct-FT v5` 三层硬件加速）"
+        )
+    else:
+        branch_desc = (
+            f"- 上游分支 `{args.upstream_ref}`（ZWRT {zwrt_ver} / ZFP {zwrt_ver} 架构："
+            "`nf_flow_table → fnoffload → npu` 三层硬件加速、ZFP 四分区微码、zte-core 7 包解耦）"
+        )
+    lines.append(branch_desc)
     lines.append(f"- 基线：ImmortalWrt `openwrt-{base_ver}`，内核 Linux {kernel_ver}")
     lines.append("- 源码零改动：仅选择机型并追加审计与频率调节（plain 3 个包）或追加插件（full 14 个包）")
     lines.append("")

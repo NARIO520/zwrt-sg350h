@@ -2,7 +2,7 @@
 
 GitHub Actions 在线编译 [fxfall/ZWRT](https://github.com/fxfall/ZWRT) 的 **STAR SG350H**（STAR SG350H / SG351 / SG350 v1.1）固件。
 
-**纯上游编译**：直接克隆上游 `next`（v4.0 分支），不打补丁、不注入 `files/`、不改任何源码，仅通过 `.config` 选择目标与软件包。
+**纯上游编译**：直接克隆上游默认分支 `master`（v4.0 · NNP 架构），不打补丁、不注入 `files/`、不改任何源码，仅通过 `.config` 选择目标与软件包。
 
 ## 机型信息
 
@@ -63,7 +63,7 @@ Actions artifact 名为 `zwrt-SG350H-{plain,full}-<上游短 SHA>`，Release tag
 
 ## 刷机红线
 
-TTL 刷机教程与分区说明见上游 [`docs/README.md`](https://github.com/fxfall/ZWRT/blob/next/docs/README.md)。
+TTL 刷机教程与分区说明见上游 [`docs/README.md`](https://github.com/fxfall/ZWRT/blob/master/docs/README.md)。
 本仓库只负责编译，**不保证**任何机型的刷机安全性；SG350H 在上游文档中标注已实测（免改 U-Boot 环境变量），其余机型以各自刷机文档为准。
 
 ## 注意
