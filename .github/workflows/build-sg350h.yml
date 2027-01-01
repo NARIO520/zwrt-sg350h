@@ -6,16 +6,14 @@ name: Build ZWRT SG350H
 # plain（matrix: plain）—— 纯上游编译：克隆 fxfall/ZWRT，不打补丁、不注入 files/、不改源码，
 #   只用 .config 选机型并追加审计 2 包 + 频率调节（luci-app-zte-oc，共 3 个包），
 #   生成 sysupgrade.bin + initramfs.itb，编译后校验 manifest 含这三个包。
-# full（matrix: full）—— 在纯上游源码上编入 8 组插件（14 个包），不修改任何上游文件：
+# full（matrix: full）—— 在纯上游源码上编入 7 组插件（13 个包），不修改任何上游文件：
 #   luci-app-zte-iptv (+ zte-iptv-omcproxy / zte-iptv-msd)  package/zte/
 #   luci-app-prism                                          package/fxfall/luci-app-prism
 #   luci-app-flowproxy                                      package/fxfall/luci-app-flowproxy
-#   mcfast                                                  package/network/services/mcfast
 #   luci-app-lumen                                          package/fxfall/luci-app-lumen
 #   luci-app-zmesh (+ zmeshd)                               package/fxfall/zmesh/
 #   luci-app-zte-oc                                         package/zte/
 #   luci-app-zte-audit (+ zte-audit)                        package/zte/
-#   关键配置：BPF 工具链用宿主机 LLVM（CONFIG_BPF_TOOLCHAIN_HOST），否则默认会源码编译 LLVM（mcfast 需要）
 #
 # 三个 job：
 #   prepare  只解析一次上游提交（sha / tag 日期）并预检 feed pin 可达性，锁定所有变体用到同一提交；
@@ -340,19 +338,16 @@ jobs:
           # full 版不生成 initramfs.itb（仅 plain 版生成）；该 symbol 在本 target 默认 y，必须显式关闭
           # CONFIG_TARGET_ROOTFS_INITRAMFS is not set
 
-          # DEVEL 用来让 BPF_TOOLCHAIN 这个 choice 的 prompt 显形，否则会被强制回默认
-          # 的「源码编译 LLVM」（USE_LLVM_BUILD），多花一小时且吃磁盘
+          # ccache 依赖 CONFIG_DEVEL，缺一会被 defconfig 清掉
           CONFIG_DEVEL=y
           CONFIG_CCACHE=y
-          CONFIG_BPF_TOOLCHAIN_HOST=y
 
-          # 插件（14 个包）
+          # 插件（13 个包）
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_zte-iptv-omcproxy=y
           CONFIG_PACKAGE_zte-iptv-msd=y
           CONFIG_PACKAGE_luci-app-prism=y
           CONFIG_PACKAGE_luci-app-flowproxy=y
-          CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
           CONFIG_PACKAGE_luci-app-zmesh=y
           CONFIG_PACKAGE_zmeshd=y
@@ -365,7 +360,7 @@ jobs:
 
           check() {
             echo "--- 关键符号"
-            grep -E '^CONFIG_(TARGET_zte|DEVEL|CCACHE|BPF_TOOLCHAIN|HAS_BPF|NEED_BPF|USE_LLVM|KERNEL_BPF_EVENTS)' .config | sort
+            grep -E '^CONFIG_(TARGET_zte|DEVEL|CCACHE)' .config | sort
             echo "--- 逐个校验"
             FAIL=0
             for sym in \
@@ -374,7 +369,6 @@ jobs:
               CONFIG_PACKAGE_zte-iptv-msd \
               CONFIG_PACKAGE_luci-app-prism \
               CONFIG_PACKAGE_luci-app-flowproxy \
-              CONFIG_PACKAGE_mcfast \
               CONFIG_PACKAGE_luci-app-lumen \
               CONFIG_PACKAGE_luci-app-zmesh \
               CONFIG_PACKAGE_zmeshd \
@@ -383,7 +377,6 @@ jobs:
               CONFIG_PACKAGE_luci-app-zte-oc \
               CONFIG_PACKAGE_luci-app-zte-audit \
               CONFIG_PACKAGE_zte-audit \
-              CONFIG_BPF_TOOLCHAIN_HOST \
               CONFIG_CCACHE
             do
               if grep -qx "${sym}=y" .config; then
@@ -393,10 +386,6 @@ jobs:
                 FAIL=1
               fi
             done
-            if grep -qx 'CONFIG_USE_LLVM_BUILD=y' .config; then
-              echo "BAD  回退到源码编译 LLVM（CONFIG_USE_LLVM_BUILD=y）"
-              FAIL=1
-            fi
             if grep -qx 'CONFIG_TARGET_ROOTFS_INITRAMFS=y' .config; then
               echo "BAD  CONFIG_TARGET_ROOTFS_INITRAMFS=y（full 版不应生成 initramfs.itb）"
               FAIL=1
@@ -419,17 +408,12 @@ jobs:
           # full 版不生成 initramfs.itb（仅 plain 版生成）；该 symbol 在本 target 默认 y，必须显式关闭
           # CONFIG_TARGET_ROOTFS_INITRAMFS is not set
 
-          # DEVEL 用来让 BPF_TOOLCHAIN 这个 choice 的 prompt 显形，否则会被强制回默认
-          # 的「源码编译 LLVM」（USE_LLVM_BUILD），多花一小时且吃磁盘
-          CONFIG_BPF_TOOLCHAIN_HOST=y
-
-          # 插件（14 个包）
+          # 插件（13 个包）
           CONFIG_PACKAGE_luci-app-zte-iptv=y
           CONFIG_PACKAGE_zte-iptv-omcproxy=y
           CONFIG_PACKAGE_zte-iptv-msd=y
           CONFIG_PACKAGE_luci-app-prism=y
           CONFIG_PACKAGE_luci-app-flowproxy=y
-          CONFIG_PACKAGE_mcfast=y
           CONFIG_PACKAGE_luci-app-lumen=y
           CONFIG_PACKAGE_luci-app-zmesh=y
           CONFIG_PACKAGE_zmeshd=y
@@ -486,7 +470,7 @@ jobs:
         if: matrix.variant == 'full'
         working-directory: ZWRT
         run: |
-          # README 约定：14 个包缺一即失败（不再只打 warning）
+          # README 约定：13 个包缺一即失败（不再只打 warning）
           man=$(find bin/targets -type f -name '*.manifest' ! -path '*/packages/*' | head -1)
           echo "manifest: $man"
           if [ -z "$man" ]; then
@@ -494,7 +478,7 @@ jobs:
             exit 1
           fi
           cat "$man"
-          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy mcfast luci-app-lumen luci-app-zmesh zmeshd zmeshd-ir zmesh-ctl luci-app-zte-oc luci-app-zte-audit zte-audit; do
+          for p in luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy luci-app-lumen luci-app-zmesh zmeshd zmeshd-ir zmesh-ctl luci-app-zte-oc luci-app-zte-audit zte-audit; do
             if grep -qE "^${p} " "$man"; then
               echo "OK   镜像包含 $p"
             else
